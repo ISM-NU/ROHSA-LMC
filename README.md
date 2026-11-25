@@ -25,8 +25,8 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 It provides the Julia package `VGT` (FITS I/O, noise estimates, VGT).
 Update the pin with `git -C deps/VGT pull`, then commit the new pointer.
 
-The Fortran binary is built on first use by the runner (needs `gfortran`). On
-Irgetas, `rohsa.slurm` rebuilds it when a source is newer.
+The Fortran binary is built on first use by the runner (needs `gfortran` and cfitsio, e.g. `libcfitsio-dev`). On
+Irgetas, `rohsa.slurm` rebuilds it with ifort when a source is newer.
 
 ## Run
 
@@ -50,7 +50,7 @@ ROHSA workflow details: `rohsa/README.md`.
 
 - `src/` - package `RohsaLMC`: `rohsa.jl` (parameters, noise maps, products), `rohsa_layers.jl` (layer cubes), `derotate.jl`.
 - `rohsa/` - runner, config loading, memory preflight, report writers, CLIs in `rohsa/cli/`.
-- `rohsa/upstream/ROHSA/` - vendored Fortran source with OpenMP patches.
+- `rohsa/upstream/ROHSA-FITS/` - vendored Fortran source (ROHSA-FITS plus our patches).
 - `configs/rohsa/` - method example configs. Experiment configs live in LMC-cold-gas.
 - `hpc/irgetas/` - Slurm scripts and runbook.
 - `scripts/` - stand-alone evaluation scripts (`scripts/README.md`).

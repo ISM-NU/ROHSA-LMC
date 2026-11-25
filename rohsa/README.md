@@ -6,15 +6,18 @@ For the NU Irgetas supercomputer, start with the beginner runbook at
 `hpc/irgetas/README.md`. It adds Slurm and memory guardrails without changing
 the ROHSA estimator.
 
-- `upstream/ROHSA/` is the nested upstream ROHSA source tree. Keep it separate
-  from project adapter code.
+- `upstream/ROHSA-FITS/` is the nested ROHSA-FITS source tree (upstream base plus our
+  patch series, `docs/upstream-prs/rohsa-fits`). Keep it separate from project adapter code.
+  `upstream/ROHSA/` is the older tree, no longer used.
 - `../configs/rohsa/` holds the editable run configurations (default `full_cube.toml`).
 - `configs.jl` loads the TOML config and serializes the Fortran parameter file.
-- `inputs.jl` writes full-cube or explicit-crop FITS, ROHSA `.dat`, and
-  RMS-map inputs.
+- `inputs.jl` writes full-cube or explicit-crop FITS, the ROHSA input cube (the region
+  FITS itself when it is a plain float32 cube, else `<region>_rohsa.fits`) and the
+  `rms_map.fits` noise map.
 - `runner.jl` writes the Fortran parameter file, finds or builds the nested
   upstream binary, and invokes it.
-- `products_stage.jl` consumes ROHSA `.dat` output and derives FITS products.
+- `products_stage.jl` consumes ROHSA's FITS output (`rohsa_n<N>.fits`, axes x, y, 3N, centres
+  zero-based; old runs have `.dat`, still read) and derives FITS products.
 - `selection.jl` selects a decomposition from reporting metrics when multiple
   `N` values are tested.
 - `visuals.jl` writes optional PNG panels and the HTML visual index.
@@ -23,7 +26,7 @@ the ROHSA estimator.
 - `cli/preprocess.jl` is the user-facing entrypoint.
 
 The actual Gaussian decomposition is performed by the upstream Fortran
-executable at `upstream/ROHSA/src/ROHSA`. Project Julia code prepares inputs,
+executable at `upstream/ROHSA-FITS/src/ROHSA`. Project Julia code prepares inputs,
 records trace files, and derives products from ROHSA's fitted parameters; it
 does not reimplement the ROHSA optimizer.
 
@@ -35,7 +38,7 @@ julia --project=. rohsa/cli/preprocess.jl
 
 The default config is `configs/rohsa/full_cube.toml`. It describes the exact
 full-resolution input intent, but the wrapper now runs a memory preflight before
-writing large `.dat` files or invoking ROHSA. On laptops, the full-resolution
+writing large input files or invoking ROHSA. On laptops, the full-resolution
 LMC cube is expected to exceed memory by a large margin and will be rejected
 unless `force_full_cube = true` is set in the config.
 
@@ -58,7 +61,8 @@ reports the padded ROHSA grid, estimated peak memory, and a suggested
 `spatial_stride` when the requested run is unsafe.
 
 If the upstream binary is already built, it is used directly. If it is absent,
-the wrapper builds `upstream/ROHSA/src` with `make`. The nested upstream tree is
+the wrapper builds `upstream/ROHSA-FITS/src` with `make` (gfortran and the system
+cfitsio, `libcfitsio-dev`; set `ROHSA_FC` for another compiler). The nested upstream tree is
 the only automatic ROHSA source.
 
 The wrapper derives ROHSA products only. It does not run VGT and does not
@@ -66,8 +70,15 @@ compare ROHSA products against default VGT outputs.
 
 Edit `configs/rohsa/full_cube.toml` to choose the input cube, output directory, crop,
 visual-output setting, FITS output extension, and every ROHSA parameter. The
-checked-in values mirror `upstream/ROHSA/ROHSApy.ipynb`; there is no
+checked-in values started from the old ROHSA's ROHSApy.ipynb; there is no
 project-specific hidden preset.
+
+ROHSA-FITS notes for configs: `norm_var` (default `true`, always written to the namelist) switches
+the width term to its normalised form, 0.5 * `lambda_var_sig` * ((sigma - b) / b)^2 with b the
+mean width of the component; it only matters when `lambda_var_sig` is not 0. The exact gradient of
+the smoothing term is always on, so `regul_grad_adjoint = false` is an error (the last ROHSA-LMC commit
+that could reproduce it is 26f9552). Runs execute in the region directory, where ROHSA-FITS leaves a
+`fort.11` file; the timestep file is written only with `save_grid = true`.
 
 Set `fits_extension = ".fits.fz"` to write ROHSA FITS products through the same
 path-based compression helper used by VGT outputs. This requires `fpack` on
