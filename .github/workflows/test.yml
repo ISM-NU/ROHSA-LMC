@@ -15,6 +15,8 @@ jobs:
         with:
           version: "1.12"
       - uses: julia-actions/cache@v2
+      - name: Install gfortran and cfitsio (the ROHSA-FITS build)
+        run: sudo apt-get update && sudo apt-get install -y gfortran libcfitsio-dev
       - name: Install dependencies
         run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
       - name: Run tests

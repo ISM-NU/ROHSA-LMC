@@ -25,7 +25,7 @@ Connect to the NU GlobalProtect VPN when off campus, then
 files from a laptop checkout with
 
 ```bash
-rsync -az --files-from=<(git ls-files --recurse-submodules | grep -v '^rohsa/upstream/ROHSA/src/ROHSA$') \
+rsync -az --files-from=<(git ls-files --recurse-submodules | grep -v '^rohsa/upstream/ROHSA-FITS/src/ROHSA$') \
   ./ YOUR_USERNAME@<irgetas login node>:/shared/home/YOUR_USERNAME/rohsa-lmc/
 ```
 
@@ -49,11 +49,25 @@ The job is named after the config. Logs:
 `validation_output/rohsa_irgetas_logs/<config name>-<job id>.out|.err`.
 Results: the config's `output_dir`.
 
-ROHSA here is our OpenMP build of the upstream Fortran code
-(`rohsa/upstream/ROHSA/src`; changes and parity checks in
+ROHSA here is our patched build of ROHSA-FITS, compiled with ifort
+(`module load intel-compilers/2023.2.1`; source `rohsa/upstream/ROHSA-FITS/src`; patches in
+`docs/upstream-prs/rohsa-fits`, older OpenMP parity checks in
 `docs/validation/rohsa-openmp-parity-2026-10-17.md`). About half of the runtime
 is still single-threaded optimizer bookkeeping, so beyond about 32 cores more
 CPUs mostly sit idle.
+
+### cfitsio
+
+ROHSA-FITS needs cfitsio. Irgetas has no module for it, so `rohsa.slurm` links a private build
+found at `$CFITSIO` (default `$HOME/opt/cfitsio`, with `lib/libcfitsio.so`) and sets an rpath, so
+the binary runs without the library on the path. To rebuild it: download the cfitsio 4.7.0
+tarball from HEASARC, then
+
+```bash
+tar xzf cfitsio-4.7.0.tar.gz && cd cfitsio-4.7.0
+./configure --prefix=$HOME/opt/cfitsio --disable-curl
+make -j4 && make install
+```
 
 ### Resources
 
@@ -82,9 +96,10 @@ size limit other than memory.
 
 ### Disk
 
-A run writes its maps, `rohsa_n<N>.dat` (the fitted parameters) and a FITS copy
-of the crop. Cubes are not written by default and ROHSA's input copy is deleted
-after success. Home quota is 400 GB.
+A run writes its maps, `rohsa_n<N>.fits` (the fitted parameters, one FITS cube with axes
+x, y, 3N), `rms_map.fits` and a FITS copy of the crop, which is also ROHSA's input. Cubes
+are not written by default. A separate input copy (`<region>_rohsa.fits`, written only when
+the region FITS cannot be used directly) is deleted after success. Home quota is 400 GB.
 
 ## Velocity layers
 

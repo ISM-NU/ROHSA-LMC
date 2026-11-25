@@ -30,12 +30,15 @@ date --iso-8601=seconds
 # missing or older than a source file. Concurrent jobs share this source tree,
 # and rebuilding replaces the binary while another job may be starting it.
 # After copying a binary from another machine, delete it so it is rebuilt here.
+# ROHSA-FITS reads and writes FITS through cfitsio. Here it is a private build (hpc/irgetas/README.md),
+# linked with an rpath so the binary still runs after `module purge`.
 module purge
-module load GCC
-rohsa_src="$ROHSA_REPO/rohsa/upstream/ROHSA/src"
+module load intel-compilers/2023.2.1
+export CFITSIO="${CFITSIO:-$HOME/opt/cfitsio}"
+rohsa_src="$ROHSA_REPO/rohsa/upstream/ROHSA-FITS/src"
 flock "$rohsa_src/.build.lock" bash -c '
     if [ ! -x "$1/ROHSA" ] || [ -n "$(find "$1" -maxdepth 1 \( -name "*.f" -o -name "*.f90" -o -name "*.h" -o -name Makefile \) -newer "$1/ROHSA")" ]; then
-        make -C "$1" clean all
+        make -C "$1" clean all OUT=ROHSA LDFLAGS="-L$CFITSIO/lib -Wl,-rpath,$CFITSIO/lib"
     fi' _ "$rohsa_src"
 
 command -v julia >/dev/null || {
