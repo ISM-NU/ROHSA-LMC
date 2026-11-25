@@ -3,3 +3,6 @@
 *.mod
 *~
 .DS_Store
+ROHSA
+ROHSA-FITS-*
+fort.11

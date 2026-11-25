@@ -1,0 +1,66 @@
+From 08b0311a6bed5a5dce1533371b47fc9f36f2cd10 Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 15:56:42 +0500
+Subject: [PATCH 07/12] Print how each cube fit ended (iterations, evaluations,
+ cost, reason)
+
+After each L-BFGS-B fit of a level, minimize and minimize_norm print one
+line:
+
+ lbfgsb_stop n=<parameters> iter=<iterations> evals=<f and g evaluations>
+             f=<final cost> projg=<projected gradient> task=<stop reason>
+
+Before, nothing was printed when maxiter stopped a fit: the loop exits
+without calling setulb again, so even iprint >= 0 gave no summary, and a
+budget stop could not be told from convergence or a line-search failure.
+minimize_spec (per spectrum) is left silent, since with regul = .false.
+it runs once per pixel.
+
+Effect on results: none (stdout only). Output files are byte-identical to
+the previous commit (ifort -O2 and gfortran -O2, synthetic 64x64 and
+256x256 cubes).
+---
+ src/mod_minimize.f90 | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/src/mod_minimize.f90 b/src/mod_minimize.f90
+index 4de617a..c7a85e8 100644
+--- a/src/mod_minimize.f90
++++ b/src/mod_minimize.f90
+@@ -161,6 +161,8 @@ contains
+     !     end of loop do while       
+     end do
+ 
++    call print_stop(n, f, task, isave, dsave)
++
+     deallocate(nbd, g)
+     deallocate(iwa)
+     deallocate(wa)
+@@ -244,9 +246,27 @@ contains
+     !     end of loop do while       
+     end do
+ 
++    call print_stop(n, f, task, isave, dsave)
++
+     deallocate(nbd, g)
+     deallocate(iwa)
+     deallocate(wa)
+   end subroutine minimize
+ 
++  ! One line on how a cube fit ended: L-BFGS-B iterations (isave(30)), f and g
++  ! evaluations (isave(34)), final cost, projected gradient (dsave(13)) and the
++  ! reason. Without it nothing is printed when maxiter stops the fit: setulb
++  ! is not called again after the STOP, so even iprint >= 0 shows no summary.
++  subroutine print_stop(n, f, task, isave, dsave)
++    implicit none
++    integer, intent(in) :: n
++    real(xp), intent(in) :: f
++    character(len=60), intent(in) :: task
++    integer, intent(in) :: isave(44)
++    real(xp), intent(in) :: dsave(29)
++
++    write(*,'(a,i0,a,i0,a,i0,a,es14.6,a,es10.3,2a)') " lbfgsb_stop n=", n, " iter=", isave(30), &
++         " evals=", isave(34), " f=", f, " projg=", dsave(13), " task=", trim(task)
++  end subroutine print_stop
++
+ end module mod_minimize

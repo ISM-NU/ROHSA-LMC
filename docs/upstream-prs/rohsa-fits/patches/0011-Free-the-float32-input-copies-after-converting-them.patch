@@ -1,0 +1,32 @@
+From 5585c2b940e9f1f8629c042d4a9c0f37f019d408 Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 23:01:55 +0500
+Subject: [PATCH 11/12] Free the float32 input copies after converting them
+
+array (the cube as read from FITS) and std_data are not used after
+roll_fits and roll_fits2D, but stayed allocated for the whole run.
+---
+ src/main.f90 | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/main.f90 b/src/main.f90
+index 397d268..2c965a8 100644
+--- a/src/main.f90
++++ b/src/main.f90
+@@ -131,6 +131,8 @@ program ROHSA
+   !Load data
+   call read_fits(filename, array)
+   call roll_fits(array,data)
++  !The float32 copy is not used after the conversion; free it (a quarter of the data cube in memory)
++  deallocate(array)
+ 
+   if (init_spec .eqv. .true.) then
+      call read_array(filename_init_spec, params_init)
+@@ -147,6 +149,7 @@ program ROHSA
+      end if
+      call read_fits2D(filename_noise, std_data)
+      call roll_fits2D(std_data,std_cube)
++     deallocate(std_data)
+   end if
+ 
+   !Call ROHSA subroutine

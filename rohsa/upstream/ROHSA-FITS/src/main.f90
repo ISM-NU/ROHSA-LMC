@@ -80,7 +80,7 @@ program ROHSA
   ! END DO
   ! !$OMP END PARALLEL
      
-  call cpu_time(start)
+  start = wall_seconds()
 
   !Print header and get filename in argument
   call get_command_argument(1, filename_parameters)
@@ -131,6 +131,8 @@ program ROHSA
   !Load data
   call read_fits(filename, array)
   call roll_fits(array,data)
+  !The float32 copy is not used after the conversion; free it (a quarter of the data cube in memory)
+  deallocate(array)
 
   if (init_spec .eqv. .true.) then
      call read_array(filename_init_spec, params_init)
@@ -147,6 +149,7 @@ program ROHSA
      end if
      call read_fits2D(filename_noise, std_data)
      call roll_fits2D(std_data,std_cube)
+     deallocate(std_data)
   end if
 
   !Call ROHSA subroutine
@@ -172,7 +175,7 @@ program ROHSA
 
   call ender()
 
-  call cpu_time(finish)
+  finish = wall_seconds()
   print '("Time = ",f6.3," seconds.")',finish-start
    
 end program ROHSA

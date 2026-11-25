@@ -1,0 +1,28 @@
+From 30d9a84217934756ad31495862d8b39a83c6cf32 Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 22:08:12 +0500
+Subject: [PATCH 09/12] Set the padded part of the grid to 0 before reshape_up
+
+reshape_up fills only the data part of cube, and std_cube is filled by
+reshape_noise_up, so on a grid padded to a power of two the padded
+pixels held whatever the allocator returned. The coarse levels average
+them into the fit.
+---
+ src/mod_rohsa.f90 | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/mod_rohsa.f90 b/src/mod_rohsa.f90
+index be446c0..66355d1 100644
+--- a/src/mod_rohsa.f90
++++ b/src/mod_rohsa.f90
+@@ -209,6 +209,10 @@ contains
+        allocate(mean_spect(dim_data(1)))
+ 
+        call mean_spectrum(data, mean_spect, dim_data(1), dim_data(2), dim_data(3))
++       !The padded part of the grid (map size not a power of two) is not data: set it to 0, as reshape_up only fills
++       !the data part and an allocated array is not initialised
++       cube = 0._xp
++       std_cube = 0._xp
+        call reshape_up(data, cube, dim_data, dim_cube)
+ 
+        !Allocate memory for parameters grids

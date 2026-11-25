@@ -1,0 +1,238 @@
+From bc86b2f6a8ac42bcccb6e029a58c70d903955569 Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 23:02:09 +0500
+Subject: [PATCH 12/12] Build: LDFLAGS on the link line; drop run leftovers
+ from src
+
+LDFLAGS lets a cfitsio outside the system paths be linked with an rpath,
+so the binary runs without LD_LIBRARY_PATH. fort.11, jnk.tkt, nohup.out
+and pemp are outputs of earlier runs.
+---
+ src/.gitignore |   5 +++-
+ src/Makefile   |   4 ++-
+ src/fort.11    |   1 -
+ src/jnk.tkt    |  79 -------------------------------------------------
+ src/nohup.out  |   0
+ src/pemp       | Bin 12784 -> 0 bytes
+ 6 files changed, 7 insertions(+), 82 deletions(-)
+ delete mode 100644 src/fort.11
+ delete mode 100644 src/jnk.tkt
+ delete mode 100644 src/nohup.out
+ delete mode 100644 src/pemp
+
+diff --git a/src/.gitignore b/src/.gitignore
+index 54dbf88..7658f85 100644
+--- a/src/.gitignore
++++ b/src/.gitignore
+@@ -2,4 +2,7 @@
+ *.dat
+ *.mod
+ *~
+-.DS_Store
+\ No newline at end of file
++.DS_Store
++ROHSA
++ROHSA-FITS-*
++fort.11
+diff --git a/src/Makefile b/src/Makefile
+index 4498b82..0d56399 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -19,6 +19,8 @@ GFLAGS= -O2 $(OMPFLAGS) -I/usr/local/include -lcfitsio
+ # GFLAGS= -O3 -fast -I/usr/local/include -lcfitsio
+ 
+ CFLAGS= -lm -g -O2 $(OMPFLAGS) -lcfitsio
++# Extra link flags, e.g. LDFLAGS="-L$$CFITSIO/lib -Wl,-rpath,$$CFITSIO/lib" for a cfitsio outside the system paths
++LDFLAGS=
+ 
+ OUT= ROHSA-FITS-ifort-fast
+ # OUT= ROHSA-FITS-ifort-18.0.1-O2-sig_norm
+@@ -26,7 +28,7 @@ OUT= ROHSA-FITS-ifort-fast
+ # OUT= ROHSA-FITS-gfort-7.3.0-O2
+ 
+ all: blas.o lbfgsb.o linpack.o timer.o mod_constants.o mod_convert.o mod_fits.o mod_inout.o mod_array.o mod_optimize.o mod_optimize_lym.o mod_minimize.o mod_functions.o mod_start.o mod_rohsa.o main.o
+-	$(FC) $^ $(CFLAGS) -o $(OUT)
++	$(FC) $^ $(CFLAGS) $(LDFLAGS) -o $(OUT)
+ 
+ main.o: main.f90
+ 	$(FC) $(GFLAGS) -c $^
+diff --git a/src/fort.11 b/src/fort.11
+deleted file mode 100644
+index d26204d..0000000
+--- a/src/fort.11
++++ /dev/null
+@@ -1 +0,0 @@
+-          32  0.4289350    
+diff --git a/src/jnk.tkt b/src/jnk.tkt
+deleted file mode 100644
+index 3a89e17..0000000
+--- a/src/jnk.tkt
++++ /dev/null
+@@ -1,79 +0,0 @@
+-!   subroutine update(cube, fit_params, algorithm)
+-!     implicit none
+-!     ! load package
+-!     include 'nlopt.f'
+-
+-!     real(xp), intent(in), dimension(:,:,:), allocatable :: cube !mean cube over spatial axis
+-!     real(xp), intent(inout), dimension(:,:,:), allocatable :: fit_params !fit parameters
+-
+-!     ! test nlopt package
+-!     integer :: opt, ires
+-!     integer :: nn
+-!     real(xp) :: minf
+-!     real(xp), dimension(:), allocatable :: x, lb, ub
+-!     character(len=32), intent(in) :: algorithm
+-
+-!     write(*,*) shape(cube), shape(fit_params)
+-!     nn = 3 !number of parameter to minimize
+-!     ! allocate memory more upper and lower bound
+-!     allocate(x(nn), lb(nn), ub(nn))
+-    
+-!     opt = 0
+-!     call nlo_create(opt, algorithm, nn)    
+-
+-!     ! Define bounds
+-!     ! Get infinite bounds
+-!     call nlo_get_lower_bounds(ires, opt, lb)
+-!     call nlo_get_upper_bounds(ires, opt, ub)
+-
+-!     ! Define our bounds
+-!     lb(:) = 1. 
+-!     ub(:) = 10. 
+-    
+-!     ! Set our bounds
+-!     call nlo_set_lower_bounds(ires, opt, lb)
+-!     call nlo_set_upper_bounds(ires, opt, ub)
+-    
+-!     !   call nlo_set_min_objective(ires, opt, f, f_data)
+-    
+-!     ! Set tolerance
+-!     call nlo_set_xtol_rel(ires, opt, 1.D-4)
+-
+-!     x(1) = 1.234
+-!     x(2) = 5.678
+-!     x(3) = 2.6
+-    
+-!     call nlo_optimize(ires, opt, x, minf)
+-    
+-!     if (ires.lt.0) then
+-!        write(*,*) 'nlopt failed!'
+-!     else
+-!        write(*,*) 'found min at ', x(1), x(2)
+-!        write(*,*) 'min val = ', minf
+-!     endif
+-    
+-!     call nlo_destroy(opt)
+-!   end subroutine update  
+-
+-! ! TEST
+-! real(xp), dimension(:,:), allocatable :: image
+-! real(xp), dimension(:,:), allocatable :: conv
+-! ! TEST
+-
+-
+-! ! TEST
+-! allocate(image(dim_data(2), dim_data(3)))
+-! allocate(conv(dim_data(2), dim_data(3)))
+-
+-! image = data(101,:,:)
+-
+-! call convolution_2D_mirror(image, conv, dim_data(2), dim_data(3), kernel, 3)
+-! ! FIXME
+-! write(*,*) image(2, 2)
+-! write(*,*) conv(20, 20)
+-! call convolution_2D_mirror(image, conv, dim_data(2), dim_data(3), kernel, 3)
+-! write(*,*) conv(20, 20)
+-
+-! stop
+-! ! TEST
+-
+diff --git a/src/nohup.out b/src/nohup.out
+deleted file mode 100644
+index e69de29..0000000
+diff --git a/src/pemp b/src/pemp
+deleted file mode 100644
+index cc2ee8f99229aabf2b6c2235b1919bf78a3f72a3..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 12784
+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
+B+-v{<
+

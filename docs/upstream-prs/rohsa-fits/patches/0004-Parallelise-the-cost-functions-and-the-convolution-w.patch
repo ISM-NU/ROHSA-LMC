@@ -1,0 +1,507 @@
+From bacb70838afef34d32040e1aaa270cc015e4be54 Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 02:20:02 +0500
+Subject: [PATCH 04/12] Parallelise the cost functions and the convolution with
+ OpenMP
+
+The data term of f_g_cube_fast and f_g_cube_fast_norm runs over the
+spectra in parallel. Each spectrum's contribution to f is stored and then
+added to f serially in the original order, so f does not depend on the
+number of threads. The derivative loops write to separate pixels and run
+in parallel; the regularisation terms of f and of the b_params gradient
+stay serial in their original order. The output is bitwise identical to
+the serial code at any number of threads.
+
+The inner loops moved into two routines with explicit-shape arguments
+(data_gradient, convolve_interior). gfortran optimised the same loops
+much worse inside OpenMP regions when they indexed allocatable arrays,
+which made the OpenMP build about twice as slow on one thread. The
+derivative loop is marked not to be vectorised because gfortran would
+otherwise call a vector exp() that rounds differently.
+
+The Makefile adds -qopenmp (ifort) or -fopenmp (gfortran); `make
+OMPFLAGS=` builds without OpenMP. Timings are now wall-clock seconds:
+cpu_time adds up the time of all threads.
+---
+ src/Makefile          |  13 ++++-
+ src/main.f90          |   4 +-
+ src/mod_array.f90     |  67 +++++++++++++++++-----
+ src/mod_constants.f90 |  17 +++++-
+ src/mod_optimize.f90  | 128 +++++++++++++++++++++++++++++++-----------
+ src/mod_rohsa.f90     |  16 +++---
+ 6 files changed, 182 insertions(+), 63 deletions(-)
+
+diff --git a/src/Makefile b/src/Makefile
+index 5f53221..2b602cb 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -1,16 +1,23 @@
+ #fortran compiler
+ # FC=gfortran
+ # FC=mpif90
+-FC=ifort #-qopenmp
++FC=ifort
++
++# OpenMP flag for the compiler in FC; build without OpenMP with `make OMPFLAGS=`
++ifeq ($(findstring gfortran,$(FC)),gfortran)
++OMPFLAGS=-fopenmp
++else
++OMPFLAGS=-qopenmp
++endif
+ 
+ # GFLAGS=-Wall -Wextra -pedantic -std=f2008 -g -O2 -fno-second-underscore -Wno-compare-reals -fcheck=all -fimplicit-none -fbacktrace -gdwarf-2 -fall-intrinsics -Wno-unused-function -fcheck=bounds -I/usr/local/include
+ 
+ # GFLAGS= -O2 -I/usr/local/include -ffixed-line-length-none -Wno-uninitialized -Wall -fbounds-check
+ 
+-GFLAGS= -O2 -I/usr/local/include -lcfitsio
++GFLAGS= -O2 $(OMPFLAGS) -I/usr/local/include -lcfitsio
+ # GFLAGS= -O3 -fast -I/usr/local/include -lcfitsio
+ 
+-CFLAGS= -lm -g -O2 -lcfitsio
++CFLAGS= -lm -g -O2 $(OMPFLAGS) -lcfitsio
+ 
+ OUT= ROHSA-FITS-ifort-fast
+ # OUT= ROHSA-FITS-ifort-18.0.1-O2-sig_norm
+diff --git a/src/main.f90 b/src/main.f90
+index 7cb3c66..397d268 100644
+--- a/src/main.f90
++++ b/src/main.f90
+@@ -80,7 +80,7 @@ program ROHSA
+   ! END DO
+   ! !$OMP END PARALLEL
+      
+-  call cpu_time(start)
++  start = wall_seconds()
+ 
+   !Print header and get filename in argument
+   call get_command_argument(1, filename_parameters)
+@@ -172,7 +172,7 @@ program ROHSA
+ 
+   call ender()
+ 
+-  call cpu_time(finish)
++  finish = wall_seconds()
+   print '("Time = ",f6.3," seconds.")',finish-start
+    
+ end program ROHSA
+diff --git a/src/mod_array.f90 b/src/mod_array.f90
+index ee35d36..64f7742 100644
+--- a/src/mod_array.f90
++++ b/src/mod_array.f90
+@@ -19,8 +19,7 @@ contains
+     real(xp), intent(in), dimension(:,:), allocatable :: kernel
+     integer, intent(in) :: dim_y, dim_x, dim_k
+ 
+-    integer :: i, j, m, n, kc
+-    real(xp) :: acc
++    integer :: i, j
+     real(xp), dimension(:,:), allocatable :: extended
+ 
+     ! Only the interior points are convolved: they are the only ones kept,
+@@ -58,24 +57,62 @@ contains
+           extended(2+i,2+j) = image(i-2,j)
+        end do
+     end do
+-    
+-    kc = dim_k / 2 + 1
+ 
+-    do j=1, dim_x
+-       do i=1, dim_y
+-          acc = 0._xp
+-          do m=1, dim_k
+-             do n=1, dim_k
+-                acc = acc + extended(2+i+(m-kc), 2+j+(n-kc)) * kernel(dim_k-m+1, dim_k-n+1)
+-             end do
+-          end do
+-          conv(i,j) = acc
+-       end do
+-    end do
++    ! Each output point is independent: columns run in parallel (OpenMP), in
++    ! convolve_interior (explicit-shape arrays, so the compiler can optimise
++    ! the loop inside the parallel region as it did when it was inlined).
++    call convolve_interior(extended, kernel, conv, dim_y, dim_x, dim_k)
+ 
+   end subroutine convolution_2D_mirror
+ 
+ 
++  !! Interior points of the convolution of the padded image: conv(i,j) is the
++  !! sum over the kernel of extended(i+m, j+n) * kernel(dim_k-m+1, dim_k-n+1)
++  !! (centred: (i+2, j+2) in extended is pixel (i, j)), terms in the order
++  !! m, then n. The 3x3 kernel has its own loop with constant bounds.
++  subroutine convolve_interior(extended, kernel, conv, dim_y, dim_x, dim_k)
++    implicit none
++
++    integer, intent(in) :: dim_y, dim_x, dim_k
++    real(xp), intent(in) :: extended(dim_y+4, dim_x+4), kernel(dim_k, dim_k)
++    real(xp), intent(out) :: conv(dim_y, dim_x)
++
++    integer :: i, j, m, n, kc
++    real(xp) :: acc
++
++    kc = dim_k / 2 + 1
++    if (dim_k == 3) then
++       !$omp parallel do private(i, m, n, acc) schedule(static)
++       do j=1, dim_x
++          do i=1, dim_y
++             acc = 0._xp
++             do m=1, 3
++                do n=1, 3
++                   acc = acc + extended(i+m, j+n) * kernel(4-m, 4-n)
++                end do
++             end do
++             conv(i,j) = acc
++          end do
++       end do
++       !$omp end parallel do
++    else
++       !$omp parallel do private(i, m, n, acc) schedule(static)
++       do j=1, dim_x
++          do i=1, dim_y
++             acc = 0._xp
++             do m=1, dim_k
++                do n=1, dim_k
++                   acc = acc + extended(2+i+(m-kc), 2+j+(n-kc)) * kernel(dim_k-m+1, dim_k-n+1)
++                end do
++             end do
++             conv(i,j) = acc
++          end do
++       end do
++       !$omp end parallel do
++    end if
++  end subroutine convolve_interior
++
++
+   ! Return a contiguous flattened 1D array from a 2D array
+   subroutine ravel_2D(map, vector, dim_y, dim_x)
+     implicit none
+diff --git a/src/mod_constants.f90 b/src/mod_constants.f90
+index 6ed86e7..7b36088 100644
+--- a/src/mod_constants.f90
++++ b/src/mod_constants.f90
+@@ -17,5 +17,20 @@ module mod_constants
+   real(xp), parameter, public :: R       = 8.3144598e7_xp !gas cst in csg = Boltzmann cst over proton mass
+   real(xp), parameter, public :: gammag  = 5._xp / 3._xp !adiabatic coefficient
+   real(xp), parameter, public :: thomson = 6.6524587158e-25_xp !thomson cross-section in cgs
+-  
++
++  integer(int64), private :: wall_t0 = -1
++
++contains
++
++  !! Wall-clock seconds since the first call. Used for the printed timings in
++  !! place of cpu_time, which adds up the CPU time of all OpenMP threads.
++  function wall_seconds() result(t)
++    real(xp) :: t
++    integer(int64) :: count, rate
++
++    call system_clock(count, rate)
++    if (wall_t0 < 0) wall_t0 = count
++    t = real(count - wall_t0, xp) / real(rate, xp)
++  end function wall_seconds
++
+ end module mod_constants
+diff --git a/src/mod_optimize.f90 b/src/mod_optimize.f90
+index 866fd36..e8426c0 100644
+--- a/src/mod_optimize.f90
++++ b/src/mod_optimize.f90
+@@ -132,6 +132,36 @@ contains
+   end subroutine mygrad_spec
+ 
+   
++  !! Data-term derivatives of one Gaussian (amplitude a, centre mu, width sig)
++  !! at one pixel, added to d_a, d_mu, d_sig, over channels k0..k1. The
++  !! Gaussian (ee) and the weighted residual (rr) are computed once per channel
++  !! and shared by the three derivatives. A separate routine with plain array
++  !! arguments, so that the compiler optimises this loop inside the OpenMP
++  !! regions of the cost functions as well as it did in the serial code.
++  subroutine data_gradient(k0, k1, a, mu, sig, residual, dim_v, std, d_a, d_mu, d_sig)
++    implicit none
++
++    integer, intent(in) :: k0, k1, dim_v
++    real(xp), intent(in) :: a, mu, sig, std
++    real(xp), intent(in) :: residual(dim_v)
++    real(xp), intent(inout) :: d_a, d_mu, d_sig
++
++    integer :: k
++    real(xp) :: ee, rr
++
++    ! Not vectorised: gfortran would call a vector exp() here, which rounds
++    ! differently from the scalar one used before, and results would change.
++!GCC$ novector
++    do k=k0, k1
++       ee = exp( ( -(real(k,xp) - mu)**2._xp) / (2._xp * sig**2._xp))
++       rr = residual(k)/std**2._xp
++       d_a = d_a + ee * rr
++       d_mu = d_mu + (a * ( real(k,xp) - mu ) / (sig**2._xp) * ee) * rr
++       d_sig = d_sig + (a * ( real(k,xp) - mu )**2._xp / (sig**3._xp) * ee) * rr
++    end do
++  end subroutine data_gradient
++
++
+   ! Compute the objective function for a cube and the gradient of the obkective function
+   subroutine f_g_cube_fast(f, g, cube, beta, dim_v, dim_y, dim_x, n_gauss, kernel, lambda_amp, lambda_mu, lambda_sig, &
+        lambda_var_amp, lambda_var_mu, lambda_var_sig, std_map)
+@@ -161,6 +191,7 @@ contains
+     real(xp), dimension(:), allocatable :: model
+     real(xp) :: gauss
+     real(xp) :: ee, rr
++    real(xp), dimension(:,:), allocatable :: fpix
+ 
+     allocate(deriv(3*n_gauss, dim_y, dim_x))
+     allocate(residual(dim_v, dim_y, dim_x))
+@@ -187,22 +218,34 @@ contains
+     end do
+ 
+     ! Compute the objective function and the gradient
++    ! The spectra are independent and run in parallel (OpenMP); each one's
++    ! term of f is stored and added to f afterwards in the original order, so
++    ! f does not depend on the number of threads.
++    allocate(fpix(dim_y, dim_x))
++    !$omp parallel private(residual_1D, i)
+     allocate(residual_1D(dim_v))
+     residual_1D = 0._xp
+-    ! $omp parallel private(residual_1D,i)reduction(+:f)
+-    ! $omp do schedule(dynamic,8)
++    !$omp do schedule(static)
+     do j=1, dim_x
+        do i=1, dim_y
+           call myresidual(params(:,i,j), cube(:,i,j), residual_1D, n_gauss, dim_v)
+           residual(:,i,j) = residual_1D
+           if (std_map(i,j) > 0._xp) then
+-             f = f + (myfunc_spec(residual_1D)/std_map(i,j)**2._xp)
++             fpix(i,j) = myfunc_spec(residual_1D)/std_map(i,j)**2._xp
+           end if
+        end do
+     end do
+-    ! $omp end do
+-    ! $omp end parallel
+-    deallocate(residual_1D)      
++    !$omp end do
++    deallocate(residual_1D)
++    !$omp end parallel
++    do j=1, dim_x
++       do i=1, dim_y
++          if (std_map(i,j) > 0._xp) then
++             f = f + fpix(i,j)
++          end if
++       end do
++    end do
++    deallocate(fpix)
+     
+     ! Compute the objective function and the gradient
+     do i=1, n_gauss
+@@ -219,27 +262,26 @@ contains
+        call convolution_2D_mirror(conv_mu, conv_conv_mu, dim_y, dim_x, kernel, 3)
+        call convolution_2D_mirror(conv_sig, conv_conv_sig, dim_y, dim_x, kernel, 3)
+        
++       ! Regularization terms of f and of the gradient on b_params: serial, in
++       ! the original order (they are cheap). The per-pixel derivatives below
++       ! are independent and run in parallel over columns.
+        do l=1, dim_x
+           do j=1, dim_y
+-             !Regularization
+              f = f + (0.5_xp * lambda_amp * conv_amp(j,l)**2)
+              f = f + (0.5_xp * lambda_mu * conv_mu(j,l)**2)
+              f = f + (0.5_xp * lambda_sig * conv_sig(j,l)**2) + (0.5_xp * lambda_var_sig * (image_sig(j,l) - b_params(i))**2._xp)
+              
+              g((n_beta-n_gauss)+i) = g((n_beta-n_gauss)+i) - (lambda_var_sig * (image_sig(j,l) - b_params(i)))        
+-             
+-             ! The Gaussian (ee) and the weighted residual (rr) are computed once
+-             ! per channel and shared by the three derivatives.
++          end do
++       end do
++
++       !$omp parallel do private(j) schedule(static)
++       do l=1, dim_x
++          do j=1, dim_y
+              if (std_map(j,l) > 0._xp) then
+-                do k=1, dim_v
+-                   ee = exp( ( -(real(k,xp) - params(2+(3*(i-1)),j,l))**2._xp) / (2._xp * params(3+(3*(i-1)),j,l)**2._xp))
+-                   rr = residual(k,j,l)/std_map(j,l)**2._xp
+-                   deriv(1+(3*(i-1)),j,l) = deriv(1+(3*(i-1)),j,l) + ee * rr
+-                   deriv(2+(3*(i-1)),j,l) = deriv(2+(3*(i-1)),j,l) + (params(1+(3*(i-1)),j,l) * &
+-                        ( real(k,xp) - params(2+(3*(i-1)),j,l) ) / (params(3+(3*(i-1)),j,l)**2._xp) * ee) * rr
+-                   deriv(3+(3*(i-1)),j,l) = deriv(3+(3*(i-1)),j,l) + (params(1+(3*(i-1)),j,l) * &
+-                        ( real(k,xp) - params(2+(3*(i-1)),j,l) )**2._xp / (params(3+(3*(i-1)),j,l)**3._xp) * ee) * rr
+-                end do
++                call data_gradient(1, dim_v, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
++                     params(3+(3*(i-1)),j,l), residual(:,j,l), dim_v, std_map(j,l), deriv(1+(3*(i-1)),j,l), &
++                     deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
+              end if
+ 
+              deriv(1+(3*(i-1)),j,l) = deriv(1+(3*(i-1)),j,l) + (lambda_amp * conv_conv_amp(j,l))
+@@ -249,6 +291,7 @@ contains
+           end do
+           !
+        end do
++       !$omp end parallel do
+     end do        
+     
+     call ravel_3D(deriv, g, 3*n_gauss, dim_y, dim_x)
+@@ -293,6 +336,7 @@ contains
+     real(xp), dimension(:), allocatable :: model
+     real(xp) :: gauss
+     real(xp) :: ee, rr
++    real(xp), dimension(:,:), allocatable :: fpix
+ 
+     integer :: start, finish, delta
+ 
+@@ -321,18 +365,34 @@ contains
+     end do
+ 
+     ! Compute the objective function and the gradient
++    ! The spectra are independent and run in parallel (OpenMP); each one's
++    ! term of f is stored and added to f afterwards in the original order, so
++    ! f does not depend on the number of threads.
++    allocate(fpix(dim_y, dim_x))
++    !$omp parallel private(residual_1D, i)
+     allocate(residual_1D(dim_v))
+     residual_1D = 0._xp
++    !$omp do schedule(static)
+     do j=1, dim_x
+        do i=1, dim_y
+           call myresidual(params(:,i,j), cube(:,i,j), residual_1D, n_gauss, dim_v)
+           residual(:,i,j) = residual_1D
+           if (std_map(i,j) > 0._xp) then
+-             f = f + (myfunc_spec(residual_1D)/std_map(i,j)**2._xp)
++             fpix(i,j) = myfunc_spec(residual_1D)/std_map(i,j)**2._xp
+           end if
+        end do
+     end do
+-    deallocate(residual_1D)      
++    !$omp end do
++    deallocate(residual_1D)
++    !$omp end parallel
++    do j=1, dim_x
++       do i=1, dim_y
++          if (std_map(i,j) > 0._xp) then
++             f = f + fpix(i,j)
++          end if
++       end do
++    end do
++    deallocate(fpix)
+     
+     ! Compute the objective function and the gradient
+     do i=1, n_gauss
+@@ -349,9 +409,11 @@ contains
+        call convolution_2D_mirror(conv_mu, conv_conv_mu, dim_y, dim_x, kernel, 3)
+        call convolution_2D_mirror(conv_sig, conv_conv_sig, dim_y, dim_x, kernel, 3)
+        
++       ! Regularization terms of f and of the gradient on b_params: serial, in
++       ! the original order (they are cheap). The per-pixel derivatives below
++       ! are independent and run in parallel over columns.
+        do l=1, dim_x
+           do j=1, dim_y
+-             !Regularization
+              f = f + (0.5_xp * lambda_amp * conv_amp(j,l)**2)
+              f = f + (0.5_xp * lambda_mu * conv_mu(j,l)**2)
+              f = f + (0.5_xp * lambda_sig * conv_sig(j,l)**2) + &
+@@ -359,9 +421,12 @@ contains
+ 
+              g((n_beta-n_gauss)+i) = g((n_beta-n_gauss)+i) - &
+                   (lambda_var_sig * (image_sig(j,l) - b_params(i)) * (image_sig(j,l) / b_params(i)**3._xp))
+-             
+-             ! The Gaussian (ee) and the weighted residual (rr) are computed once
+-             ! per channel and shared by the three derivatives.
++          end do
++       end do
++
++       !$omp parallel do private(j, delta, start, finish) schedule(static)
++       do l=1, dim_x
++          do j=1, dim_y
+              if (std_map(j,l) > 0._xp) then
+                 delta = 5._xp * params(3+(3*(i-1)),j,l)
+                 start = int(params(2+(3*(i-1)),j,l) - delta)
+@@ -372,15 +437,9 @@ contains
+                 if (finish > dim_v) then 
+                    finish = dim_v
+                 end if
+-                do k=start, finish
+-                   ee = exp( ( -(real(k,xp) - params(2+(3*(i-1)),j,l))**2._xp) / (2._xp * params(3+(3*(i-1)),j,l)**2._xp))
+-                   rr = residual(k,j,l)/std_map(j,l)**2._xp
+-                   deriv(1+(3*(i-1)),j,l) = deriv(1+(3*(i-1)),j,l) + ee * rr
+-                   deriv(2+(3*(i-1)),j,l) = deriv(2+(3*(i-1)),j,l) + (params(1+(3*(i-1)),j,l) * &
+-                        ( real(k,xp) - params(2+(3*(i-1)),j,l) ) / (params(3+(3*(i-1)),j,l)**2._xp) * ee) * rr
+-                   deriv(3+(3*(i-1)),j,l) = deriv(3+(3*(i-1)),j,l) + (params(1+(3*(i-1)),j,l) * &
+-                        ( real(k,xp) - params(2+(3*(i-1)),j,l) )**2._xp / (params(3+(3*(i-1)),j,l)**3._xp) * ee) * rr
+-                end do
++                call data_gradient(start, finish, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
++                     params(3+(3*(i-1)),j,l), residual(:,j,l), dim_v, std_map(j,l), deriv(1+(3*(i-1)),j,l), &
++                     deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
+              end if
+              
+              deriv(1+(3*(i-1)),j,l) = deriv(1+(3*(i-1)),j,l) + (lambda_amp * conv_conv_amp(j,l))
+@@ -390,6 +449,7 @@ contains
+           end do
+           !
+        end do
++       !$omp end parallel do
+     end do        
+     
+     call ravel_3D(deriv, g, 3*n_gauss, dim_y, dim_x)
+diff --git a/src/mod_rohsa.f90 b/src/mod_rohsa.f90
+index a7e79c5..be446c0 100644
+--- a/src/mod_rohsa.f90
++++ b/src/mod_rohsa.f90
+@@ -233,7 +233,7 @@ contains
+              open(unit=11, file=timeout, status='replace', access='append', iostat=ios)
+              write(11,fmt=*) "# size grid, Time (s)"
+              close(11)
+-             call cpu_time(start)
++             start = wall_seconds()
+           end if
+ 
+           !Start iteration
+@@ -290,18 +290,18 @@ contains
+ 
+                    ! Update parameters 
+                    print*,  "Update level", n, ">", power
+-                   call cpu_time(lctime)
++                   lctime = wall_seconds()
+                    call update(cube_mean, fit_params, b_params, n_gauss, dim_cube(1), power, power, lambda_amp, lambda_mu, &
+                         lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, lb_sig, ub_sig, maxiter, &
+                         m, kernel, iprint, std_map, lym, c_lym, norm_var)
+-                   call cpu_time(uctime)
++                   uctime = wall_seconds()
+                    print*, "Time level = ", uctime-lctime, "seconds."
+                    print*, "Total time since started = ", (uctime - start), "seconds."
+                    ! print*, "Estimated total time", ((lctime - start) / 3600) + (((uctime-lctime) / 3600) * 4**(nside-n)), "hours."
+                    print*, "Estimated time = ", ((uctime-lctime) / 3600) * 4**(nside-n), "hours."
+ 
+                    !Write output time 
+-                   call cpu_time(uctime)
++                   uctime = wall_seconds()
+                    write(11,fmt=*) dim_cube(2), uctime-start
+                    close(11)
+                  
+@@ -324,7 +324,7 @@ contains
+                 if (n .ne. 0) then
+                    open(unit=11, file=timeout, status='unknown', access='append', iostat=ios)
+                    if (ios /= 0) stop "opening file error"
+-                   call cpu_time(uctime)
++                   uctime = wall_seconds()
+                    write(11,fmt=*) power, uctime-start
+                    close(11)
+                 end if
+@@ -390,18 +390,18 @@ contains
+     end if
+     
+     if (regul .eqv. .true.) then
+-       call cpu_time(lctime)
++       lctime = wall_seconds()
+        call update(data, grid_params, b_params, n_gauss, dim_data(1), dim_data(2), dim_data(3), lambda_amp, lambda_mu, &
+             lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, lb_sig, ub_sig, maxiter, m, &
+             kernel, iprint, std_map, lym, c_lym, norm_var)      
+-       call cpu_time(uctime)
++       uctime = wall_seconds()
+        print*, "Time = ", uctime-lctime, "seconds."
+        
+        if (save_grid .eqv. .true.) then
+           !Write last time and close file
+           open(unit=11, file=timeout, status='unknown', access='append', iostat=ios)
+           if (ios /= 0) stop "opening file error"
+-          call cpu_time(uctime)
++          uctime = wall_seconds()
+           write(11,fmt=*) dim_data(2), uctime-start
+           close(11)
+        end if
