@@ -27,7 +27,7 @@ OUT= ROHSA-FITS-ifort-fast
 # OUT= ROHSA-FITS-ifort-18.0.1-O3-fast
 # OUT= ROHSA-FITS-gfort-7.3.0-O2
 
-all: blas.o lbfgsb.o linpack.o timer.o mod_constants.o mod_convert.o mod_fits.o mod_inout.o mod_array.o mod_optimize.o mod_optimize_lym.o mod_minimize.o mod_functions.o mod_start.o mod_rohsa.o main.o
+all: blas.o lbfgsb.o linpack.o timer.o mod_constants.o mod_convert.o mod_fits.o mod_array.o mod_inout.o mod_optimize.o mod_optimize_lym.o mod_minimize.o mod_functions.o mod_start.o mod_rohsa.o main.o
 	$(FC) $^ $(CFLAGS) $(LDFLAGS) -o $(OUT)
 
 main.o: main.f90

@@ -7,7 +7,30 @@ module mod_array
   private
 
   public :: convolution_2D_mirror, convolution_2D_mirror_adjoint, ravel_2D, ravel_3D, unravel_3D, mean, std, &
-       std_2D, mean_2D, max_2D, ravel_3D_abs, unravel_3D_abs
+       std_2D, mean_2D, max_2D, ravel_3D_abs, unravel_3D_abs, maxiter_last, checkpoint_at, checkpoint_prefix, &
+       ckpt_level_active, filename_range, use_range, range_lo, range_hi
+
+  !! Budget study switches (local patch, all off by default: a run that sets none of them is unchanged).
+  !! maxiter_last > 0: evaluation limit of the full-resolution level only; the coarser levels keep maxiter.
+  !! checkpoint_prefix (non-empty) turns the checkpoint output on for the full-resolution fit: every accepted
+  !! iterate prints one "trajectory" line (iterations, evaluations, cost, projected gradient), and for each
+  !! evaluation count k in checkpoint_at the parameters are written to <checkpoint_prefix>_e<k>.ckpt at the first
+  !! accepted iterate with at least k evaluations, which is the iterate a run with maxiter = k stops at.
+  !! ckpt_level_active is set by mod_rohsa around the full-resolution update only.
+  integer, save :: maxiter_last = 0
+  integer, save :: checkpoint_at(64) = 0
+  character(len=512), save :: checkpoint_prefix = ''
+  logical, save :: ckpt_level_active = .false.
+
+  !! Live channel range (local patch, opt-in; a run without filename_range is unchanged).
+  !! In a mosaic whose pointings cover different channel ranges, the channels a pixel was not observed in hold a
+  !! fill value (0), not a measurement. With a range file, the data term of pixel (y,x) uses only the channels
+  !! range_lo(y,x)..range_hi(y,x) (1-based); range_lo > range_hi means the pixel has no data at all. Two integer
+  !! maps instead of a weight cube: the observed channels of a pixel are contiguous in such mosaics.
+  !! range_lo/range_hi hold the ranges of the level being fitted; mod_rohsa sets them before each update.
+  character(len=512), save :: filename_range = ''
+  logical, save :: use_range = .false.
+  integer, save, dimension(:,:), allocatable :: range_lo, range_hi
 
   
 contains

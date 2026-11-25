@@ -1,0 +1,205 @@
+From 792c4fa92de8b187fd77862adf2cc669885286a1 Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 23:06:37 +0500
+Subject: [PATCH 13/14] Checkpoints of the full-resolution fit and its own
+ evaluation limit
+
+Local, opt-in patch. maxiter only counts f and g evaluations and is checked by
+the driver at NEW_X, so a run with a larger limit passes through the iterates
+of a shorter one. New namelist keys, all off by default:
+
+- maxiter_last: evaluation limit of the full-resolution level only; the
+  coarser levels keep maxiter.
+- checkpoint_prefix, checkpoint_at(64): with a prefix set, every accepted
+  iterate of the full-resolution fit prints a "trajectory" line, and the
+  parameters are written to <prefix>_e<k>.ckpt at the first accepted iterate
+  with at least k evaluations.
+
+Both minimize (norm_var = .false.) and minimize_norm (.true.) call
+write_checkpoints. The .ckpt file is a native-endian stream: int64 n_gauss,
+dim_y, dim_x, evals, iter; float64 f, projg; float64 x(n) in the ravel order of
+the parameter cube (3*n_gauss fastest, then y, then x, then b_params). mu is
+the internal 1-based value, not the zero-based mu of out.fits.
+
+mod_array is now built before mod_inout, which reads the new keys from it.
+Without the keys the output is byte-identical to lmc-integration.
+---
+ src/Makefile         |  2 +-
+ src/mod_array.f90    | 15 ++++++++++++++-
+ src/mod_inout.f90    |  4 +++-
+ src/mod_minimize.f90 | 40 ++++++++++++++++++++++++++++++++++++++++
+ src/mod_rohsa.f90    |  8 ++++++--
+ 5 files changed, 64 insertions(+), 5 deletions(-)
+
+diff --git a/src/Makefile b/src/Makefile
+index 0d56399..93142bb 100644
+--- a/src/Makefile
++++ b/src/Makefile
+@@ -27,7 +27,7 @@ OUT= ROHSA-FITS-ifort-fast
+ # OUT= ROHSA-FITS-ifort-18.0.1-O3-fast
+ # OUT= ROHSA-FITS-gfort-7.3.0-O2
+ 
+-all: blas.o lbfgsb.o linpack.o timer.o mod_constants.o mod_convert.o mod_fits.o mod_inout.o mod_array.o mod_optimize.o mod_optimize_lym.o mod_minimize.o mod_functions.o mod_start.o mod_rohsa.o main.o
++all: blas.o lbfgsb.o linpack.o timer.o mod_constants.o mod_convert.o mod_fits.o mod_array.o mod_inout.o mod_optimize.o mod_optimize_lym.o mod_minimize.o mod_functions.o mod_start.o mod_rohsa.o main.o
+ 	$(FC) $^ $(CFLAGS) $(LDFLAGS) -o $(OUT)
+ 
+ main.o: main.f90
+diff --git a/src/mod_array.f90 b/src/mod_array.f90
+index 02f9e8c..3d548e0 100644
+--- a/src/mod_array.f90
++++ b/src/mod_array.f90
+@@ -7,7 +7,20 @@ module mod_array
+   private
+ 
+   public :: convolution_2D_mirror, convolution_2D_mirror_adjoint, ravel_2D, ravel_3D, unravel_3D, mean, std, &
+-       std_2D, mean_2D, max_2D, ravel_3D_abs, unravel_3D_abs
++       std_2D, mean_2D, max_2D, ravel_3D_abs, unravel_3D_abs, maxiter_last, checkpoint_at, checkpoint_prefix, &
++       ckpt_level_active
++
++  !! Budget study switches (local patch, all off by default: a run that sets none of them is unchanged).
++  !! maxiter_last > 0: evaluation limit of the full-resolution level only; the coarser levels keep maxiter.
++  !! checkpoint_prefix (non-empty) turns the checkpoint output on for the full-resolution fit: every accepted
++  !! iterate prints one "trajectory" line (iterations, evaluations, cost, projected gradient), and for each
++  !! evaluation count k in checkpoint_at the parameters are written to <checkpoint_prefix>_e<k>.ckpt at the first
++  !! accepted iterate with at least k evaluations, which is the iterate a run with maxiter = k stops at.
++  !! ckpt_level_active is set by mod_rohsa around the full-resolution update only.
++  integer, save :: maxiter_last = 0
++  integer, save :: checkpoint_at(64) = 0
++  character(len=512), save :: checkpoint_prefix = ''
++  logical, save :: ckpt_level_active = .false.
+ 
+   
+ contains
+diff --git a/src/mod_inout.f90 b/src/mod_inout.f90
+index ef5cb14..81bf199 100644
+--- a/src/mod_inout.f90
++++ b/src/mod_inout.f90
+@@ -3,6 +3,7 @@ module mod_inout
+   !! This module read the input user parameters (parameters.txt file / data / noise if true)
+   use mod_constants
+   use mod_convert
++  use mod_array, only: maxiter_last, checkpoint_at, checkpoint_prefix
+   
+   implicit none
+   
+@@ -49,7 +50,8 @@ contains
+     namelist /user_parameters/ filename, fileout, timeout, filename_noise, filename_init_spec, n_gauss, lambda_amp, &
+          lambda_mu, lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, amp_fact_init, &
+          sig_init, lb_sig_init, ub_sig_init, lb_sig, ub_sig, init_option, maxiter_init, maxiter, m, noise, regul, &
+-         descent, lstd, ustd, iprint, iprint_init, save_grid, lym, init_grid, fileinit, init_spec, norm_var
++         descent, lstd, ustd, iprint, iprint_init, save_grid, lym, init_grid, fileinit, init_spec, norm_var, &
++         maxiter_last, checkpoint_at, checkpoint_prefix
+     
+     open(unit=11, file=filename_parameters, status="old", iostat=ios)
+     if (ios /= 0) stop "opening file error"
+diff --git a/src/mod_minimize.f90 b/src/mod_minimize.f90
+index c7a85e8..16024e9 100644
+--- a/src/mod_minimize.f90
++++ b/src/mod_minimize.f90
+@@ -121,12 +121,14 @@ contains
+     real(xp)               :: dsave(29)
+     integer,  dimension(:), allocatable  :: nbd, iwa
+     real(xp), dimension(:), allocatable  :: g, wa
++    logical :: ckpt_done(size(checkpoint_at))
+     
+     !     Allocate dynamic arrays
+     allocate(nbd(n), g(n))
+     allocate(iwa(3*n))
+     allocate(wa(2_8*m*n + 5_8*n + 11*m*m + 8*m)) ! 64-bit size: 2*m*n can exceed 2**31
+ 
++    ckpt_done = .false.
+     f = 0._xp
+     g = 0._xp
+ 
+@@ -149,6 +151,8 @@ contains
+                lambda_var_amp, lambda_var_mu, lambda_var_sig, std_map)
+           
+        elseif (task(1:5) .eq. 'NEW_X') then
++          if (ckpt_level_active .and. len_trim(checkpoint_prefix) > 0) &
++               call write_checkpoints(x, n, n_gauss, dim_y, dim_x, f, isave(30), isave(34), dsave(13), ckpt_done)
+           !        1) Terminate if the total number of f and g evaluations
+           !             exceeds maxiter.
+           if (isave(34) .ge. maxiter) &
+@@ -202,12 +206,14 @@ contains
+     real(xp)               :: dsave(29)
+     integer,  dimension(:), allocatable  :: nbd, iwa
+     real(xp), dimension(:), allocatable  :: g, wa
++    logical :: ckpt_done(size(checkpoint_at))
+     
+     !     Allocate dynamic arrays
+     allocate(nbd(n), g(n))
+     allocate(iwa(3*n))
+     allocate(wa(2_8*m*n + 5_8*n + 11*m*m + 8*m)) ! 64-bit size: 2*m*n can exceed 2**31
+ 
++    ckpt_done = .false.
+     f = 0._xp
+     g = 0._xp
+ 
+@@ -234,6 +240,8 @@ contains
+                lambda_var_amp, lambda_var_mu, lambda_var_sig, std_map)
+           
+        elseif (task(1:5) .eq. 'NEW_X') then
++          if (ckpt_level_active .and. len_trim(checkpoint_prefix) > 0) &
++               call write_checkpoints(x, n, n_gauss, dim_y, dim_x, f, isave(30), isave(34), dsave(13), ckpt_done)
+           !        1) Terminate if the total number of f and g evaluations
+           !             exceeds maxiter.
+           if (isave(34) .ge. maxiter) &
+@@ -253,6 +261,38 @@ contains
+     deallocate(wa)
+   end subroutine minimize
+ 
++  ! Budget study (mod_array): one trajectory line per accepted iterate, and the parameters at the requested
++  ! evaluation counts (checkpoint_at). Called at NEW_X, where x is the accepted iterate and f its cost.
++  ! File layout (stream, native endian): int64 n_gauss, dim_y, dim_x, evals, iter; float64 f, projg; float64
++  ! x(n) as passed to setulb (the ravel_3D order of the parameter cube: 3*n_gauss fastest, then y, then x, then
++  ! the n_gauss b_params). Widths are the internal sigma and mu in channels counted from 1, as in the cost
++  ! function, not the zero-based mu of the final FITS output (subtract 1 from mu to compare).
++  subroutine write_checkpoints(x, n, n_gauss, dim_y, dim_x, f, iter, evals, projg, done)
++    implicit none
++    integer, intent(in) :: n, n_gauss, dim_y, dim_x, iter, evals
++    real(xp), intent(in), dimension(:), allocatable :: x
++    real(xp), intent(in) :: f, projg
++    logical, intent(inout) :: done(:)
++    integer :: k, u, ios
++    character(len=600) :: path
++
++    write(*,'(a,i0,a,i0,a,es22.15,a,es10.3)') " trajectory iter=", iter, " evals=", evals, " f=", f, " projg=", projg
++    do k = 1, size(checkpoint_at)
++       if (checkpoint_at(k) <= 0 .or. done(k)) cycle
++       if (evals < checkpoint_at(k)) cycle
++       done(k) = .true.
++       write(path,'(a,a,i0,a)') trim(checkpoint_prefix), "_e", checkpoint_at(k), ".ckpt"
++       open(newunit=u, file=trim(path), access="stream", form="unformatted", status="replace", action="write", iostat=ios)
++       if (ios /= 0) then
++          print*, "checkpoint: cannot open ", trim(path)
++          cycle
++       end if
++       write(u) int(n_gauss,8), int(dim_y,8), int(dim_x,8), int(evals,8), int(iter,8), f, projg, x(1:n)
++       close(u)
++       write(*,'(a,i0,a,i0,2a)') " checkpoint at=", checkpoint_at(k), " evals=", evals, " file=", trim(path)
++    end do
++  end subroutine write_checkpoints
++
+   ! One line on how a cube fit ended: L-BFGS-B iterations (isave(30)), f and g
+   ! evaluations (isave(34)), final cost, projected gradient (dsave(13)) and the
+   ! reason. Without it nothing is printed when maxiter stops the fit: setulb
+diff --git a/src/mod_rohsa.f90 b/src/mod_rohsa.f90
+index 66355d1..da3bc57 100644
+--- a/src/mod_rohsa.f90
++++ b/src/mod_rohsa.f90
+@@ -395,9 +395,13 @@ contains
+     
+     if (regul .eqv. .true.) then
+        lctime = wall_seconds()
++       ! Budget study (mod_array): the full-resolution level may have its own limit and write checkpoints.
++       if (maxiter_last > 0) print*, "maxiter_last = ", maxiter_last
++       ckpt_level_active = .true.
+        call update(data, grid_params, b_params, n_gauss, dim_data(1), dim_data(2), dim_data(3), lambda_amp, lambda_mu, &
+-            lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, lb_sig, ub_sig, maxiter, m, &
+-            kernel, iprint, std_map, lym, c_lym, norm_var)      
++            lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, lb_sig, ub_sig, &
++            merge(maxiter_last, maxiter, maxiter_last > 0), m, kernel, iprint, std_map, lym, c_lym, norm_var)
++       ckpt_level_active = .false.
+        uctime = wall_seconds()
+        print*, "Time = ", uctime-lctime, "seconds."
+        

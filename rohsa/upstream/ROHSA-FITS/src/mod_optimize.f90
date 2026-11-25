@@ -162,6 +162,34 @@ contains
   end subroutine data_gradient
 
 
+  !! Live channel range of pixel (i,j) (mod_array use_range): the channels kf..kl whose residual carries weight.
+  !! 1..dim_v without a range file; kf > kl means the pixel has no data term.
+  pure subroutine pixel_range(i, j, dim_v, kf, kl)
+    implicit none
+    integer, intent(in) :: i, j, dim_v
+    integer, intent(out) :: kf, kl
+
+    kf = 1
+    kl = dim_v
+    if (use_range) then
+       kf = range_lo(i,j)
+       kl = range_hi(i,j)
+    end if
+  end subroutine pixel_range
+
+
+  !! Zero the residual outside the live range kf..kl, so that channels without a measurement are neither in the
+  !! cost nor in the gradient. With the full range nothing is touched.
+  pure subroutine mask_residual(residual, dim_v, kf, kl)
+    implicit none
+    integer, intent(in) :: dim_v, kf, kl
+    real(xp), intent(inout) :: residual(dim_v)
+
+    if (kf > 1) residual(1:min(kf-1, dim_v)) = 0._xp
+    if (kl < dim_v) residual(max(kl+1, 1):dim_v) = 0._xp
+  end subroutine mask_residual
+
+
   ! Compute the objective function for a cube and the gradient of the obkective function
   subroutine f_g_cube_fast(f, g, cube, beta, dim_v, dim_y, dim_x, n_gauss, kernel, lambda_amp, lambda_mu, lambda_sig, &
        lambda_var_amp, lambda_var_mu, lambda_var_sig, std_map)
@@ -192,6 +220,7 @@ contains
     real(xp) :: gauss
     real(xp) :: ee, rr
     real(xp), dimension(:,:), allocatable :: fpix
+    integer :: kf, kl
 
     allocate(deriv(3*n_gauss, dim_y, dim_x))
     allocate(residual(dim_v, dim_y, dim_x))
@@ -222,13 +251,18 @@ contains
     ! term of f is stored and added to f afterwards in the original order, so
     ! f does not depend on the number of threads.
     allocate(fpix(dim_y, dim_x))
-    !$omp parallel private(residual_1D, i)
+    !$omp parallel private(residual_1D, i, kf, kl)
     allocate(residual_1D(dim_v))
     residual_1D = 0._xp
     !$omp do schedule(static)
     do j=1, dim_x
        do i=1, dim_y
           call myresidual(params(:,i,j), cube(:,i,j), residual_1D, n_gauss, dim_v)
+          ! Live range: channels outside it carry no weight (no-op without a range file)
+          if (use_range) then
+             call pixel_range(i, j, dim_v, kf, kl)
+             call mask_residual(residual_1D, dim_v, kf, kl)
+          end if
           residual(:,i,j) = residual_1D
           if (std_map(i,j) > 0._xp) then
              fpix(i,j) = myfunc_spec(residual_1D)/std_map(i,j)**2._xp
@@ -275,11 +309,13 @@ contains
           end do
        end do
 
-       !$omp parallel do private(j) schedule(static)
+       !$omp parallel do private(j, kf, kl) schedule(static)
        do l=1, dim_x
           do j=1, dim_y
              if (std_map(j,l) > 0._xp) then
-                call data_gradient(1, dim_v, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
+                ! All channels of the live range (1..dim_v without a range file)
+                call pixel_range(j, l, dim_v, kf, kl)
+                call data_gradient(kf, kl, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
                      params(3+(3*(i-1)),j,l), residual(:,j,l), dim_v, std_map(j,l), deriv(1+(3*(i-1)),j,l), &
                      deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
              end if
@@ -337,6 +373,7 @@ contains
     real(xp) :: gauss
     real(xp) :: ee, rr
     real(xp), dimension(:,:), allocatable :: fpix
+    integer :: kf, kl
 
     integer :: start, finish, delta
 
@@ -369,13 +406,18 @@ contains
     ! term of f is stored and added to f afterwards in the original order, so
     ! f does not depend on the number of threads.
     allocate(fpix(dim_y, dim_x))
-    !$omp parallel private(residual_1D, i)
+    !$omp parallel private(residual_1D, i, kf, kl)
     allocate(residual_1D(dim_v))
     residual_1D = 0._xp
     !$omp do schedule(static)
     do j=1, dim_x
        do i=1, dim_y
           call myresidual(params(:,i,j), cube(:,i,j), residual_1D, n_gauss, dim_v)
+          ! Live range: channels outside it carry no weight (no-op without a range file)
+          if (use_range) then
+             call pixel_range(i, j, dim_v, kf, kl)
+             call mask_residual(residual_1D, dim_v, kf, kl)
+          end if
           residual(:,i,j) = residual_1D
           if (std_map(i,j) > 0._xp) then
              fpix(i,j) = myfunc_spec(residual_1D)/std_map(i,j)**2._xp
@@ -424,7 +466,7 @@ contains
           end do
        end do
 
-       !$omp parallel do private(j, delta, start, finish) schedule(static)
+       !$omp parallel do private(j, delta, start, finish, kf, kl) schedule(static)
        do l=1, dim_x
           do j=1, dim_y
              if (std_map(j,l) > 0._xp) then
@@ -437,6 +479,10 @@ contains
                 if (finish > dim_v) then 
                    finish = dim_v
                 end if
+                ! Window of this Gaussian intersected with the live range (no-op without a range file)
+                call pixel_range(j, l, dim_v, kf, kl)
+                start = max(start, kf)
+                finish = min(finish, kl)
                 call data_gradient(start, finish, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
                      params(3+(3*(i-1)),j,l), residual(:,j,l), dim_v, std_map(j,l), deriv(1+(3*(i-1)),j,l), &
                      deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
