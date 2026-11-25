@@ -2,6 +2,7 @@ using DrWatson
 Base.exit_on_sigint(false)
 quickactivate(@__DIR__, "RohsaLMC")
 
+using Statistics
 using TOML
 using VGT
 using RohsaLMC
@@ -47,12 +48,13 @@ function parse_layer_args(args)
                 RohsaLMC.fwhm_doppler_temperature(parse(Float64, opts["--warm-min-fwhm"])))
 end
 
-# The ROHSA wrapper writes one scalar noise value to every pixel of rms_map.dat.
+# The ROHSA wrapper writes one scalar noise value to every pixel of the noise map (the median of the pixels
+# with a data term, so held-out pixels do not matter).
 function rohsa_scalar_noise(region_dir)
-    open(joinpath(region_dir, "rms_map.dat")) do io
-        readline(io)
-        return parse(Float64, split(readline(io))[3])
-    end
+    m = RohsaLMC.read_rms_map(region_dir)
+    good = filter(v -> isfinite(v) && v > 0, vec(m))
+    isempty(good) && throw(ArgumentError("The noise map in $region_dir has no pixel with a data term"))
+    return median(good)
 end
 
 function write_vgt_config(path, input_file, output_dir, noise, ny_chunks)
@@ -71,7 +73,7 @@ function main(args=ARGS)
     opt = parse_layer_args(args)
     region = basename(rstrip(opt.region_dir, '/'))
     data_path = joinpath(opt.region_dir, "$(region).fits")
-    rohsa_out = joinpath(opt.region_dir, "rohsa_n$(opt.n_gauss).dat")
+    rohsa_out = RohsaLMC.rohsa_output_path(opt.region_dir, opt.n_gauss)
     isfile(data_path) || throw(ArgumentError("Missing data crop $data_path"))
     isfile(rohsa_out) || throw(ArgumentError("Missing ROHSA output $rohsa_out"))
     mkpath(opt.out_dir)

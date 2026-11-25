@@ -3,7 +3,7 @@ quickactivate(@__DIR__, "RohsaLMC")
 
 using FITSIO
 using Statistics
-using RohsaLMC: read_rohsa_parameters
+using RohsaLMC: read_rohsa_parameters, rohsa_output_path
 
 # Score a ROHSA run by prediction: fit with a held-out mask (rohsa config holdout_mask, noise 0 there, so the
 # full-resolution fit sees no data in those pixels), then compare the model with the data in the held-out block
@@ -14,9 +14,9 @@ using RohsaLMC: read_rohsa_parameters
 # against the truth, in-sample and held out. That is the check that held-out scores rank configurations the way
 # the true error does (if they do not, they cannot be used to choose configurations on the data).
 #
-#   julia --project=. scripts/rohsa_holdout_score.jl --rohsa run/crop/rohsa_n16.dat --n-gauss 16 \
+#   julia --project=. scripts/rohsa_holdout_score.jl --rohsa run/crop/rohsa_n16.fits --n-gauss 16 \
 #       --cube run/crop/crop.fits --mask holdout.fits --sigma 0.236 --out score.csv [--core-dist 7] \
-#       [--truth-dat region/rohsa_n16.dat --truth-n 16 --truth-size 2048 --truth-offset 1536,1024 \
+#       [--truth-dat region/rohsa_n16.fits --truth-n 16 --truth-size 2048 --truth-offset 1536,1024 \
 #        --truth-broaden-kms 3 --dv 1]
 #
 # --core-dist d: held-out pixels at Chebyshev distance >= d from any fitted pixel are scored (7 in a 16-px block
@@ -85,6 +85,13 @@ function holdout_distance(held, cap)
     d
 end
 
+# A ROHSA output given as .fits or .dat: if that file is missing, take the other format of the same run
+# (rohsa_output_path prefers .fits, which is what runs made since the ROHSA-FITS switch write).
+function resolve_output(path, n)
+    isfile(path) && return path
+    return rohsa_output_path(dirname(abspath(path)), n; run_label=first(splitext(basename(path))))
+end
+
 function main(args)
     o = parse_args(args)
     n = parse(Int, o["n-gauss"]); sigma = parse(Float64, o["sigma"]); dv = parse(Float64, o["dv"])
@@ -92,14 +99,14 @@ function main(args)
     nx, ny, nv = size(cube)
     held = FITS(f -> read(f[1]), o["mask"]) .!= 0
     size(held) == (nx, ny) || throw(ArgumentError("mask is $(size(held)), cube is $((nx, ny))"))
-    p = read_rohsa_parameters(o["rohsa"], n, nx, ny)
+    p = read_rohsa_parameters(resolve_output(o["rohsa"], n), n, nx, ny)
     dist = holdout_distance(held, parse(Int, o["core-dist"]))
     core = dist .>= parse(Int, o["core-dist"])
     truth = nothing
     if !isempty(o["truth-dat"])
         tn = parse(Int, o["truth-n"]); ts = parse(Int, o["truth-size"])
         ox, oy = parse.(Int, split(o["truth-offset"], ","))
-        tp = read_rohsa_parameters(o["truth-dat"], tn, ts, ts)[:, ox + 1:ox + nx, oy + 1:oy + ny]
+        tp = read_rohsa_parameters(resolve_output(o["truth-dat"], tn), tn, ts, ts)[:, ox + 1:ox + nx, oy + 1:oy + ny]
         truth = (p=broaden!(tp, tn, parse(Float64, o["truth-broaden-kms"]) / dv), n=tn)
     end
     sets = Dict("held_core" => core, "fitted" => .!held)

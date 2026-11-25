@@ -16,14 +16,45 @@ function readdlm_skip_comments(path::AbstractString)
     return out
 end
 
+"""
+    rohsa_output_path(region_dir, n_gauss; run_label="rohsa_n\$n_gauss")
+
+Path of a ROHSA run's parameter file in `region_dir`: `<run_label>.fits` (ROHSA-FITS) when it exists,
+else `<run_label>.dat` (runs made before the switch), else the `.fits` path, so that a missing-file
+message names the current format.
+"""
+function rohsa_output_path(region_dir::AbstractString, n_gauss::Int; run_label::AbstractString="rohsa_n$(n_gauss)")
+    fits = joinpath(region_dir, "$(run_label).fits")
+    dat = joinpath(region_dir, "$(run_label).dat")
+    isfile(fits) && return fits
+    isfile(dat) && return dat
+    return fits
+end
+
+"""
+    read_rohsa_parameters(path, n_gauss, nx, ny) -> params[3n_gauss, nx, ny]
+
+Rows `[amp, mu, sigma]` per Gaussian, `mu` and `sigma` in channels, `mu` zero-based. Reads the FITS
+cube of ROHSA-FITS (axes x, y, 3N; mu already zero-based) or, for runs made before the switch, the old
+text file (`.dat`, mu one-based in the file).
+"""
 function read_rohsa_parameters(path::AbstractString, n_gauss::Int, nx::Int, ny::Int)
+    endswith(lowercase(path), ".dat") && return read_rohsa_parameters_dat(path, n_gauss, nx, ny)
+    raw = read_fits_image(path)
+    ndims(raw) == 3 && size(raw) == (nx, ny, 3n_gauss) ||
+        throw(ArgumentError("ROHSA output $path has size $(size(raw)); expected $((nx, ny, 3n_gauss)) (x, y, 3N)"))
+    # (x, y, 3N) -> [3N, x, y]; plane 3g-2, 3g-1, 3g = amp, mu, sigma of Gaussian g.
+    return Float64.(permutedims(raw, (3, 1, 2)))
+end
+
+function read_rohsa_parameters_dat(path::AbstractString, n_gauss::Int, nx::Int, ny::Int)
     data = readdlm_skip_comments(path)
     expected = nx * ny * n_gauss
     size(data, 1) >= expected ||
         throw(ArgumentError("ROHSA output has $(size(data, 1)) rows; expected at least $expected"))
     params = zeros(Float64, 3n_gauss, nx, ny)
     idx = 1
-    # ROHSA writes rows in y, x, Gaussian order with zero-based spectral centers.
+    # The old ROHSA wrote rows in y, x, Gaussian order with one-based spectral centres.
     # Store parameters as [amp, mu_channel, sigma_channel] planes per component.
     for y in 1:ny, x in 1:nx, g in 1:n_gauss
         params[3g - 2, x, y] = data[idx, 3]
@@ -32,6 +63,34 @@ function read_rohsa_parameters(path::AbstractString, n_gauss::Int, nx::Int, ny::
         idx += 1
     end
     return params
+end
+
+"""
+    read_rms_map(region_dir) -> Matrix{Float64}[nx, ny]
+
+The noise map the wrapper wrote for a region: `rms_map.fits` (2D, NAXIS1 = x), or `rms_map.dat`
+(text, header `ny nx`, rows `y x sigma`, zero-based) for runs made before the switch. Pixels
+without a data term are 0.
+"""
+function read_rms_map(region_dir::AbstractString)
+    fits = joinpath(region_dir, "rms_map.fits")
+    if isfile(fits)
+        m = read_fits_image(fits)
+        ndims(m) == 2 || throw(ArgumentError("$fits is not a 2D image"))
+        return Float64.(m)
+    end
+    dat = joinpath(region_dir, "rms_map.dat")
+    isfile(dat) || throw(ArgumentError("No rms_map.fits or rms_map.dat in $region_dir"))
+    lines = eachline(dat)
+    first_line, rest = Iterators.peel(lines)
+    ny, nx = parse.(Int, split(first_line))
+    m = zeros(Float64, nx, ny)
+    for line in rest
+        isempty(strip(line)) && continue
+        y, x, v = split(line)
+        m[parse(Int, x) + 1, parse(Int, y) + 1] = parse(Float64, v)
+    end
+    return m
 end
 
 function reconstruct_rohsa_components(params, nv::Int)
@@ -129,8 +188,8 @@ function rohsa_component_rows(region_label::AbstractString, n_gauss::Int, params
         sig_chan = @view params[3g, :, :]
         moment = moment0(comp)
         sigma_kms = abs(Float64(dv_kms)) .* sig_chan
-        # params hold zero-based centres (read_rohsa_parameters subtracts 1 from
-        # ROHSA's 1-based mu), so mu = 0 is the first channel.
+        # params hold zero-based centres (ROHSA-FITS writes them zero-based; the old .dat
+        # reader subtracts 1 from ROHSA's 1-based mu), so mu = 0 is the first channel.
         mu_kms = begin
             first_velocity = first(velocities_kms)
             step = length(velocities_kms) > 1 ? velocities_kms[2] - velocities_kms[1] : Float64(dv_kms)

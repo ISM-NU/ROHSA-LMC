@@ -164,6 +164,53 @@ end
     end
 end
 
+@testset "ROHSA-FITS output reader: axes (x, y, 3N), mu zero-based" begin
+    mktempdir() do dir
+        # Written by hand in the layout of ROHSA-FITS (main.f90 unroll_fits): plane 3g-2, 3g-1, 3g = amp, mu,
+        # sigma of Gaussian g; every value encodes its own plane and pixel so any axis mix-up shows.
+        nx, ny, n = 3, 2, 2
+        raw = Float32[100k + 10x + y for x in 1:nx, y in 1:ny, k in 1:(3n)]
+        path = joinpath(dir, "rohsa_n2.fits")
+        FITS(path, "w") do f
+            write(f, raw)
+        end
+        params = RohsaLMC.read_rohsa_parameters(path, n, nx, ny)
+        @test size(params) == (3n, nx, ny)
+        for k in 1:(3n), x in 1:nx, y in 1:ny
+            @test params[k, x, y] == raw[x, y, k]  # in particular no -1 on mu (plane 2 and 5)
+        end
+        @test params[2, 3, 1] == 231.0
+        @test_throws ArgumentError RohsaLMC.read_rohsa_parameters(path, n, ny, nx)
+        @test_throws ArgumentError RohsaLMC.read_rohsa_parameters(path, 3, nx, ny)
+
+        # Old runs: .dat keeps its own convention (mu one-based in the file, minus 1 on reading).
+        dat = joinpath(dir, "old.dat")
+        write(dat, "0 0 1.5 2.0 3.0\n")
+        @test RohsaLMC.read_rohsa_parameters(dat, 1, 1, 1)[:, 1, 1] == [1.5, 1.0, 3.0]
+
+        # .fits is preferred over .dat of the same run; the .fits path is returned when neither exists.
+        @test RohsaLMC.rohsa_output_path(dir, 2) == path
+        cp(dat, joinpath(dir, "rohsa_n1.dat"))
+        @test RohsaLMC.rohsa_output_path(dir, 1) == joinpath(dir, "rohsa_n1.dat")
+        @test RohsaLMC.rohsa_output_path(dir, 7) == joinpath(dir, "rohsa_n7.fits")
+        @test RohsaLMC.rohsa_output_path(dir, 2; run_label="rohsa_c001") == joinpath(dir, "rohsa_c001.fits")
+    end
+end
+
+@testset "read_rms_map reads rms_map.fits and the old rms_map.dat" begin
+    mktempdir() do dir
+        write(joinpath(dir, "rms_map.dat"), "2\t3\n0\t0\t0.5\n0\t1\t0.0\n0\t2\t0.25\n1\t0\t0.75\n1\t1\t1.0\n1\t2\t2.0\n")
+        old = RohsaLMC.read_rms_map(dir)  # header: ny = 2, nx = 3; rows: y x sigma
+        @test size(old) == (3, 2)
+        @test old[1, 1] == 0.5 && old[2, 1] == 0.0 && old[3, 1] == 0.25 && old[1, 2] == 0.75 && old[3, 2] == 2.0
+        # The FITS map wins when both exist; NAXIS1 = x.
+        VGT.write_fits(joinpath(dir, "rms_map.fits"), Float32[1 2; 3 4; 5 6])
+        new = RohsaLMC.read_rms_map(dir)
+        @test size(new) == (3, 2) && new[3, 1] == 5.0 && new[1, 2] == 2.0
+        @test_throws ArgumentError RohsaLMC.read_rms_map(joinpath(dir, "nowhere"))
+    end
+end
+
 @testset "ROHSA map products state their own BUNIT" begin
     # Cube header with BUNIT = K, as the H I cubes have: maps must not inherit it.
     header = FITSHeader(

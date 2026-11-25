@@ -218,37 +218,52 @@ function read_region_cube(input::AbstractString, region::InputRegion)
     end
 end
 
-function write_cube_dat(dat_path::AbstractString, cube)
-    nx, ny, nv = size(cube)
-    open(dat_path, "w") do io
-        println(io, "$(nv)\t$(ny)\t$(nx)")
-        # ROHSA .dat files are zero-indexed and ordered k, y, x even though the
-        # Julia cube is stored as x, y, velocity.
-        for y in 1:ny, x in 1:nx, k in 1:nv
-            @printf(io, "%d\t%d\t%d\t%.16f\n", k - 1, y - 1, x - 1, cube[x, y, k])
-        end
+# ROHSA-FITS reads its input with cfitsio (read_fits): NAXIS1 = x, NAXIS2 = y, NAXIS3 = v, float32.
+# cfitsio would apply BSCALE, BZERO and BLANK, and the file must be a plain (uncompressed) FITS.
+const ROHSA_SCALING_KEYS = ("BSCALE", "BZERO", "BLANK")
+
+# True when `path` can be handed to ROHSA-FITS as the input cube: 3D, BITPIX -32 and no scaling keys.
+function rohsa_input_fits_ok(path::AbstractString)
+    endswith(lowercase(path), ".fz") && return false
+    isfile(path) || return false
+    f = FITS(path)
+    try
+        hdu = f[1]
+        header = read_header(hdu)
+        return length(size(hdu)) == 3 && Int(header["BITPIX"]) == -32 &&
+               !any(k -> haskey(header, k), ROHSA_SCALING_KEYS)
+    finally
+        close(f)
     end
-    return dat_path
 end
 
-# Binary ROHSA input (read by our ROHSA build when the name ends in .bin):
-# int32 nv, ny, nx, then Float64 values in Fortran cube(v, y, x) order.
-# Writing the text format for a 2048x2048x159 cube takes ~7 minutes and
-# parsing it ~4 minutes; the binary file is 5.3 GB instead of 20 GB.
-function write_cube_bin(bin_path::AbstractString, cube)
-    nx, ny, nv = size(cube)
-    block = Matrix{Float64}(undef, nv, ny)
-    open(bin_path, "w") do io
-        write(io, Int32(nv), Int32(ny), Int32(nx))
-        for x in 1:nx
-            @inbounds for y in 1:ny, k in 1:nv
-                block[k, y] = cube[x, y, k]
-            end
-            write(io, block)
+# Minimal float32 FITS cube writer, one (x, y) plane per call of `plane_of`, so a cube that does not fit in
+# memory can be written. The header carries only the structure (no WCS): ROHSA-FITS reads NAXIS1..3 and data.
+function write_rohsa_fits(plane_of::Function, path::AbstractString, nx::Int, ny::Int, nv::Int)
+    card(s) = rpad(s, 80)
+    cards = [card("SIMPLE  =                    T"), card("BITPIX  =                  -32"),
+             card("NAXIS   =                    3"), card(@sprintf("NAXIS1  = %20d", nx)),
+             card(@sprintf("NAXIS2  = %20d", ny)), card(@sprintf("NAXIS3  = %20d", nv)), card("END")]
+    header = join(cards)
+    header *= " "^(mod(-length(header), 2880))
+    nbytes = 4 * nx * ny * nv
+    open(path, "w") do io
+        write(io, header)
+        buf = Vector{Float32}(undef, nx * ny)
+        for k in 1:nv
+            plane = plane_of(k)
+            size(plane) == (nx, ny) || throw(ArgumentError("plane $k is $(size(plane)), expected $((nx, ny))"))
+            copyto!(buf, plane)
+            buf .= hton.(buf)  # FITS data are big-endian
+            write(io, buf)
         end
+        write(io, zeros(UInt8, mod(-nbytes, 2880)))
     end
-    return bin_path
+    return path
 end
+
+write_rohsa_fits(path::AbstractString, cube::AbstractArray{<:Real, 3}) =
+    write_rohsa_fits(k -> view(cube, :, :, k), path, size(cube)...)
 
 function estimate_streamed_noise(input::AbstractString, region::InputRegion; max_samples::Int=2_000_000)
     f = FITS(input)
@@ -284,52 +299,37 @@ function estimate_streamed_noise(input::AbstractString, region::InputRegion; max
     return sigma > 0 ? sigma : NaN
 end
 
-function write_streamed_cube_dat(input::AbstractString, dat_path::AbstractString, region::InputRegion;
-                                 clip_negative::Bool=true)
+# Streamed variant for runs that do not keep the cube: reads one channel plane of the region at a time
+# from the source FITS and writes it as one plane of the ROHSA-FITS input (peak memory one plane, not the
+# cube). Chosen over a row-wise writer because the FITS data are stored plane by plane (x fastest, then y,
+# then v), so each plane is a single contiguous append.
+function write_streamed_cube_fits(input::AbstractString, path::AbstractString, region::InputRegion;
+                                  clip_negative::Bool=true)
     f = FITS(input)
     try
+        x_range = region.x0:region.x_stride:region.x0 + (region.nx - 1) * region.x_stride
+        y_range = region.y0:region.y_stride:region.y0 + (region.ny - 1) * region.y_stride
         _, _, nv = size(f[1])
-        open(dat_path, "w") do io
-            println(io, "$(nv)\t$(region.ny)\t$(region.nx)")
-            x_range = region.x0:region.x_stride:region.x0 + (region.nx - 1) * region.x_stride
-            for y_out in 1:region.ny
-                y_src = region.y0 + (y_out - 1) * region.y_stride
-                row = Float32.(read(f[1], x_range, y_src:y_src, 1:nv))
-                for x in 1:region.nx, k in 1:nv
-                    v = row[x, 1, k]
-                    # Same rule as the in-memory path (clean_voxel).
-                    clean = clean_voxel(v, clip_negative)
-                    @printf(io, "%d\t%d\t%d\t%.16f\n", k - 1, y_out - 1, x - 1, clean)
-                end
-            end
+        write_rohsa_fits(path, region.nx, region.ny, nv) do k
+            # Same rule as the in-memory path (clean_voxel).
+            clean_voxel.(Float32.(read(f[1], x_range, y_range, k:k)[:, :, 1]), clip_negative)
         end
     finally
         close(f)
     end
-    return dat_path
+    return path
 end
 
+# The noise map is a 2D float32 FITS (NAXIS1 = x, NAXIS2 = y), as ROHSA-FITS reads it (read_fits2D).
 function write_rms_map(rms_path::AbstractString, nx::Int, ny::Int, sigma::Real)
-    open(rms_path, "w") do io
-        println(io, "$(ny)\t$(nx)")
-        for y in 1:ny, x in 1:nx
-            @printf(io, "%d\t%d\t%.16f\n", y - 1, x - 1, sigma)
-        end
-    end
-    return rms_path
+    return write_rms_map(rms_path, fill(Float64(sigma), nx, ny))
 end
 
 # Per-pixel version: sigma[x, y] (Julia order). NaN, Inf or <= 0 become 0, which ROHSA treats as "no data term"
 # for that pixel at the full-resolution level (mod_optimize.f90: std_map > 0 test).
 function write_rms_map(rms_path::AbstractString, sigma::AbstractMatrix{<:Real})
-    nx, ny = size(sigma)
-    open(rms_path, "w") do io
-        println(io, "$(ny)\t$(nx)")
-        for y in 1:ny, x in 1:nx
-            v = sigma[x, y]
-            @printf(io, "%d\t%d\t%.16f\n", y - 1, x - 1, (isfinite(v) && v > 0) ? Float64(v) : 0.0)
-        end
-    end
+    m = Float32[(isfinite(v) && v > 0) ? Float32(v) : 0.0f0 for v in sigma]
+    VGT.write_fits(rms_path, m)
     return rms_path
 end
 
@@ -366,8 +366,7 @@ function write_region_products(input::AbstractString, header, region::InputRegio
     fits_ext = VGT.normalize_fits_extension(fits_extension)
     fits_path = joinpath(region_dir, string(region.label, fits_ext))
     # Deriving products or visuals needs the cube later; preflight-style runs can
-    # stream directly to the ROHSA text format to avoid a second full cube in memory.
-    # With the cube in memory the input is written as binary.
+    # stream directly to the ROHSA input FITS to avoid a second full cube in memory.
     cube = retain_cube || write_region_fits ? read_region_cube(input, region) : nothing
     if cube !== nothing
         sigma = robust_channel_difference_noise(cube)  # raw cube, before clipping
@@ -377,16 +376,22 @@ function write_region_products(input::AbstractString, header, region::InputRegio
         end
         cube .= clean_voxel.(cube, clip_negative)
         write_region_fits && VGT.write_fits(fits_path, cube; header=region_header)
-        rohsa_input_path = write_cube_bin(joinpath(region_dir, string(region.label, ".bin")), cube)
+        # The region FITS is the ROHSA input when it is a plain float32 cube without BSCALE/BZERO/BLANK
+        # (cfitsio would apply them); otherwise write a separate clean copy.
+        if write_region_fits && rohsa_input_fits_ok(fits_path)
+            rohsa_input_path = fits_path
+        else
+            rohsa_input_path = write_rohsa_fits(joinpath(region_dir, string(region.label, "_rohsa.fits")), cube)
+        end
     else
         length(kernel) == 1 ||
             throw(ArgumentError("spectral_kernel needs the cube in memory; set write_region_fits = true"))
-        rohsa_input_path = write_streamed_cube_dat(input, joinpath(region_dir, string(region.label, ".dat")), region;
-                                                    clip_negative=clip_negative)
+        rohsa_input_path = write_streamed_cube_fits(input, joinpath(region_dir, string(region.label, "_rohsa.fits")),
+                                                    region; clip_negative=clip_negative)
         sigma = estimate_streamed_noise(input, region)
     end
     isfinite(sigma) || (sigma = 1.0)
-    rms_path = joinpath(region_dir, "rms_map.dat")
+    rms_path = joinpath(region_dir, "rms_map.fits")
     if isempty(noise_map) && isempty(holdout_mask)
         write_rms_map(rms_path, region.nx, region.ny, sigma)
     else
