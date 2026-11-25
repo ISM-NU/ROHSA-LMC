@@ -1,7 +1,7 @@
 # Run: full cube, default settings
 # ROHSA preprocessing config.
 #
-# These ROHSA parameter values mirror upstream/ROHSA/ROHSApy.ipynb. Edit this
+# These ROHSA parameter values started from the old ROHSA's ROHSApy.ipynb. Edit this
 # file directly when you want to change the preprocessing run.
 
 [input]

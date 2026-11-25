@@ -19,7 +19,7 @@ using Random
     @test opts["lambda-mu"] == "100.0"
     @test opts["sig-init"] == "4.0"
     @test isfile(opts["config-path"])
-    @test wrapper.upstream_rohsa_source_dir() == normpath(joinpath(@__DIR__, "..", "rohsa", "upstream", "ROHSA"))
+    @test wrapper.upstream_rohsa_source_dir() == normpath(joinpath(@__DIR__, "..", "rohsa", "upstream", "ROHSA-FITS"))
     @test wrapper.upstream_rohsa_binary() == joinpath(wrapper.upstream_rohsa_source_dir(), "src", "ROHSA")
 
     override_opts = mktempdir() do dir
@@ -122,7 +122,11 @@ using Random
         @test !isfile(products.fits_path)
         @test isfile(products.rohsa_input_path)
         @test isfile(products.rms_path)
-        @test first(readlines(products.rohsa_input_path)) == "3\t2\t2"
+        # Streamed ROHSA-FITS input: plane-by-plane writer, same values as the in-memory path would give.
+        @test endswith(products.rohsa_input_path, "_rohsa.fits")
+        @test wrapper.rohsa_input_fits_ok(products.rohsa_input_path)
+        @test products.rms_path == joinpath(dirname(products.rohsa_input_path), "rms_map.fits")
+        @test VGT.read_fits_image(products.rohsa_input_path) == cube[1:2:4, 1:2:4, :]
         @test_throws ArgumentError wrapper.write_region_products(input_path, header, region, joinpath(dir, "out_k");
                                                                  retain_cube=false, write_region_fits=false,
                                                                  spectral_kernel="hanning")
@@ -149,6 +153,9 @@ using Random
         plain = wrapper.write_region_products(input_path, header, region, joinpath(dir, "plain"))
         hann = wrapper.write_region_products(input_path, header, region, joinpath(dir, "hann");
                                              spectral_kernel="hanning")
+        # The region FITS is the ROHSA input as it is (a plain float32 cube), not a copy.
+        @test plain.rohsa_input_path == plain.fits_path
+        @test wrapper.rohsa_input_fits_ok(plain.fits_path)
         @test hann.sigma ≈ plain.sigma * sqrt(0.375)
         @test hann.kernel_sigma_chan ≈ sqrt(0.5)
         @test read_header(FITS(hann.fits_path)[1])["SPKERNEL"] == "hanning"
@@ -161,11 +168,12 @@ using Random
         end
         held = wrapper.write_region_products(input_path, header, region, joinpath(dir, "held"); holdout_mask=mask_path)
         @test held.sigma ≈ plain.sigma
-        vals = Dict((parse(Int, a), parse(Int, b)) => parse(Float64, c)
-                    for (a, b, c) in split.(readlines(held.rms_path)[2:end], '\t'))
-        @test count(==(0.0), values(vals)) == 8
-        @test vals[(4, 2)] == 0.0          # (y, x) 0-based = mask[3, 5]
-        @test vals[(0, 0)] ≈ plain.sigma
+        vals = VGT.read_fits_image(held.rms_path)  # [x, y]
+        @test eltype(vals) == Float32
+        @test count(==(0), vals) == 8
+        @test vals[3, 5] == 0
+        @test vals[1, 1] ≈ Float32(plain.sigma)
+        @test RohsaLMC.read_rms_map(dirname(held.rms_path)) == Float64.(vals)
     end
 
     rows = [
@@ -198,36 +206,54 @@ using Random
         @test occursin("lambda_mu = 100.0d0", text)
         @test occursin("sig_init = 4.0d0", text)
         @test occursin("noise = .false.", text)
-        # On by default. "false" writes nothing, so ROHSA binaries without the switch still read the file.
-        @test occursin("regul_grad_adjoint = .true.", text)
+        # ROHSA-FITS has no regul_grad_adjoint key (an unknown key aborts the namelist read); norm_var is
+        # always written, true by default; the output name carries cfitsio's overwrite prefix.
+        @test !occursin("regul_grad_adjoint", text)
+        @test occursin("norm_var = .true.", text)
+        @test occursin("fileout = '!$(out_path)'", text)
         wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, 6,
-                                       merge(override_opts, Dict("regul-grad-adjoint" => "false")))
-        @test !occursin("regul_grad_adjoint", read(params_path, String))
+                                       merge(override_opts, Dict("norm-var" => "false", "regul-grad-adjoint" => "true")))
+        text = read(params_path, String)
+        @test occursin("norm_var = .false.", text)
+        @test !occursin("regul_grad_adjoint", text)
+        err = try
+            wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, 6,
+                                           merge(override_opts, Dict("regul-grad-adjoint" => "false")))
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("26f9552", err.msg)
     end
 
-    # Per-pixel noise map for ROHSA: header "ny nx", rows "y x sigma" (0-based), bad pixels written as 0
-    # (ROHSA then skips their data term), Julia sigma[x, y] order.
+    # Per-pixel noise map for ROHSA-FITS: 2D float32 FITS, NAXIS1 = x, bad pixels written as 0 (ROHSA then
+    # skips their data term), Julia sigma[x, y] order.
     mktempdir() do dir
         sigma = [0.2 NaN; -1.0 0.3]  # sigma[x, y]
-        path = wrapper.write_rms_map(joinpath(dir, "rms_map.dat"), sigma)
-        lines = readlines(path)
-        @test lines[1] == "2\t2"
-        vals = Dict((parse(Int, a), parse(Int, b)) => parse(Float64, c) for (a, b, c) in split.(lines[2:end], '\t'))
-        @test vals[(0, 0)] == 0.2  # (y, x) = (0, 0) -> sigma[1, 1]
-        @test vals[(1, 0)] == 0.0  # sigma[1, 2] = NaN
-        @test vals[(0, 1)] == 0.0  # sigma[2, 1] = -1
-        @test vals[(1, 1)] == 0.3
+        path = wrapper.write_rms_map(joinpath(dir, "rms_map.fits"), sigma)
+        m = VGT.read_fits_image(path)
+        @test eltype(m) == Float32 && size(m) == (2, 2)
+        @test m == Float32[0.2 0; 0 0.3]
+        @test wrapper.write_rms_map(joinpath(dir, "scalar.fits"), 3, 2, 0.5) |> VGT.read_fits_image == fill(0.5f0, 3, 2)
     end
 
-    # Binary ROHSA input contract with mod_inout.f90 read_cube: int32 nv, ny,
-    # nx, then Float64 in Fortran cube(v, y, x) order.
+    # ROHSA-FITS input contract (mod_fits.f90 read_fits): float32 cube, NAXIS1 = x, NAXIS2 = y, NAXIS3 = v,
+    # no BSCALE/BZERO/BLANK. The plane writer must give a file FITSIO reads back unchanged, including data
+    # that is not a multiple of one FITS block.
     mktempdir() do dir
-        cube = reshape(Float32.(1:24), 2, 3, 4)  # Julia (x, y, v)
-        path = wrapper.write_cube_bin(joinpath(dir, "crop.bin"), cube)
-        open(path) do io
-            @test [read(io, Int32) for _ in 1:3] == Int32[4, 3, 2]
-            vals = reinterpret(Float64, read(io))
-            @test vals == vec(Float64.(permutedims(cube, (3, 2, 1))))
+        cube = reshape(Float32.(1:60), 3, 4, 5)  # Julia (x, y, v)
+        path = wrapper.write_rohsa_fits(joinpath(dir, "crop_rohsa.fits"), cube)
+        @test filesize(path) % 2880 == 0
+        @test VGT.read_fits_image(path) == cube
+        @test wrapper.rohsa_input_fits_ok(path)
+        # cfitsio would apply a BSCALE card to the data: such a file must not be used as ROHSA input.
+        scaled = joinpath(dir, "scaled.fits")
+        cp(path, scaled)
+        open(scaled, "r+") do io
+            seek(io, 6 * 80)  # replace the END card (7th) by BSCALE, then END
+            write(io, rpad("BSCALE  =                  2.0", 80), rpad("END", 80))
         end
+        @test !wrapper.rohsa_input_fits_ok(scaled)
+        @test !wrapper.rohsa_input_fits_ok(joinpath(dir, "missing.fits.fz"))
     end
 end

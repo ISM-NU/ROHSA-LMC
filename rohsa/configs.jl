@@ -1,9 +1,9 @@
 # ROHSA config loading and parameter-file serialization.
 #
 # Provenance:
-# - `configs/rohsa/full_cube.toml` starts from rohsa/upstream/ROHSA/ROHSApy.ipynb,
-#   parameter cell around the notebook section "Generate files for ROHSA with
-#   your data".
+# - `configs/rohsa/full_cube.toml` started from the old ROHSA's ROHSApy.ipynb
+#   parameter cell; the namelist keys are those of
+#   rohsa/upstream/ROHSA-FITS/src/parameters.txt.
 
 const ROHSA_CONFIG_KEYS = Dict(
     "input" => "input",
@@ -41,6 +41,7 @@ const ROHSA_CONFIG_KEYS = Dict(
     "lb_sig" => "lb-sig",
     "ub_sig" => "ub-sig",
     "regul_grad_adjoint" => "regul-grad-adjoint",
+    "norm_var" => "norm-var",
     "init_option" => "init-option",
     "maxiter_init" => "maxiter-init",
     "maxiter" => "maxiter",
@@ -98,11 +99,15 @@ const OPTIONAL_ROHSA_OPTIONS = Dict(
     # it turns zero-mean noise into a positive pedestal that ROHSA fits with
     # broad components. NaNs are always written as 0.
     "clip-negative" => "true",
-    # Exact gradient of ROHSA's smoothing term at map edges (mod_array.f90 regul_grad_adjoint). The
-    # original code is wrong in the two outer rows and columns of every level. On by default since
-    # 2026-11-25 (same fix as antoinemarchal/ROHSA-FITS#4); set "false" to reproduce runs made before.
-    # Emitted only when true, so "false" also works with ROHSA binaries that lack the switch.
+    # The exact gradient of ROHSA's smoothing term is always on in ROHSA-FITS (there is no switch). The key stays
+    # accepted: "true" is ignored, "false" is an error (check_regul_grad_adjoint).
     "regul-grad-adjoint" => "true",
+    # Normalised width term: 0.5 * lambda_var_sig * ((sigma - b) / b)^2, where b is the per-component mean width
+    # (b_params), instead of 0.5 * lambda_var_sig * (sigma - b)^2. Also selects the cost routine whose gradient
+    # matches the +-5 sigma window. Antoine Marchal's own parameters.txt sets it true; the code default is false.
+    # Always written to the namelist so the run trace records it. Only changes results when lambda_var_sig != 0
+    # (and which cost routine runs).
+    "norm-var" => "true",
     # Per-pixel noise for ROHSA (2D FITS, crop-sized, Julia x-y order). Empty = one level from the cube
     # (robust_channel_difference_noise). Pixels with NaN or <= 0 are written as 0, which ROHSA skips in the data
     # term at the full-resolution level (their parameters follow the smoothing term): used for held-out blocks.
@@ -159,6 +164,7 @@ function load_rohsa_config(path::AbstractString)
     for (key, value) in OPTIONAL_ROHSA_OPTIONS
         get!(opts, key, value)
     end
+    check_regul_grad_adjoint(opts)
     opts["fits-extension"] = VGT.normalize_fits_extension(opts["fits-extension"])
     opts["config-path"] = abspath(path)
     return opts
@@ -178,13 +184,26 @@ function parse_bool(raw)
     throw(ArgumentError("Expected boolean string, got $(repr(raw))"))
 end
 
+# ROHSA-FITS always uses the exact smoothing-term gradient, so a run that asks for the old one cannot be made
+# with this wrapper. 26f9552 is the last ROHSA-LMC commit whose vendored ROHSA still had the switch.
+function check_regul_grad_adjoint(opts)
+    parse_bool(get(opts, "regul-grad-adjoint", "true")) ||
+        throw(ArgumentError("regul_grad_adjoint = false is no longer supported: ROHSA-FITS always uses the exact " *
+                            "gradient of the smoothing term. To reproduce a run made with the old gradient, check out " *
+                            "ROHSA-LMC commit 26f9552 (the last one with the switch)."))
+    return nothing
+end
+
 function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_path, n_gauss::Int, opts)
+    check_regul_grad_adjoint(opts)
     open(path, "w") do io
         # Upstream ROHSA consumes a Fortran namelist. Numeric real values are
         # emitted with d0 exponents to match the original examples.
         println(io, "&user_parameters")
         println(io, "    filename = '$(abspath(input_path))'")
-        println(io, "    ,fileout = '$(abspath(out_path))'")
+        # The leading "!" makes cfitsio overwrite an existing file; without it a second run fails and the
+        # stale output would pass an isfile check.
+        println(io, "    ,fileout = '!$(abspath(out_path))'")
         println(io, "    ,timeout = '$(abspath(timeout_path))'")
         println(io, "    ,filename_noise = '$(abspath(rms_path))'")
         println(io, "    ,n_gauss = $n_gauss")
@@ -212,9 +231,7 @@ function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_pa
         println(io, "    ,iprint = $(parse(Int, opts["iprint"]))")
         println(io, "    ,iprint_init = $(parse(Int, opts["iprint-init"]))")
         println(io, "    ,save_grid = $(fortran_bool(opts["save-grid"]))")
-        if parse_bool(get(opts, "regul-grad-adjoint", "true"))
-            println(io, "    ,regul_grad_adjoint = .true.")
-        end
+        println(io, "    ,norm_var = $(fortran_bool(get(opts, "norm-var", "true")))")
         println(io, "    /")
     end
     return path
@@ -223,7 +240,7 @@ end
 function rohsa_trace_config(opts, n_gauss::Int)
     return Dict(
         "config_path" => get(opts, "config-path", ""),
-        "default_source" => "rohsa/upstream/ROHSA/ROHSApy.ipynb",
+        "default_source" => "rohsa/upstream/ROHSA-FITS/src/parameters.txt",
         "n_gauss" => n_gauss,
         "lambda_amp" => parse(Float64, opts["lambda-amp"]),
         "lambda_mu" => parse(Float64, opts["lambda-mu"]),
@@ -247,5 +264,6 @@ function rohsa_trace_config(opts, n_gauss::Int)
         "lstd" => parse(Int, opts["lstd"]),
         "ustd" => parse(Int, opts["ustd"]),
         "save_grid" => fortran_bool(opts["save-grid"]),
+        "norm_var" => fortran_bool(get(opts, "norm-var", "true")),
     )
 end

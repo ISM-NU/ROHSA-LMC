@@ -125,7 +125,7 @@ function run_rohsa_preprocessing(opts)
         flush(stdout)
         retain_cube = derive_products || write_visuals
         # Retain the cube only when later stages need it; otherwise the input
-        # writer can stream directly from FITS to ROHSA's text format.
+        # writer can stream directly from FITS to the ROHSA input FITS.
         region_products = write_region_products(input, header, region, region_dir;
                                                 retain_cube=retain_cube,
                                                 write_region_fits=write_region_fits,
@@ -246,9 +246,11 @@ function run_rohsa_preprocessing(opts)
         else
             println("[", region.label, "] product derivation disabled; no ROHSA configuration selected")
         end
-        if !keep_rohsa_input && isfile(region_products.rohsa_input_path)
+        if !keep_rohsa_input && isfile(region_products.rohsa_input_path) &&
+           region_products.rohsa_input_path != region_products.fits_path
             # All ROHSA runs for this region finished (an error would have
-            # stopped us above), so the text copy of the input is no longer needed.
+            # stopped us above), so the separate copy of the input is no longer needed.
+            # The region FITS is a product, not a copy: when it is the ROHSA input it stays.
             rm(region_products.rohsa_input_path)
             println("[", region.label, "] removed ROHSA input copy ", region_products.rohsa_input_path, " (keep_rohsa_input = false)")
         end
