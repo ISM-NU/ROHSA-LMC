@@ -15,21 +15,28 @@ function rohsa_memory_estimate(nx::Int, ny::Int, nv::Int, n_gauss::Int, m::Int)
     padded_pixels = padded * padded
     n_beta = 3 * n_gauss * padded_pixels + n_gauss
 
-    # This is a conservative lower-bound model of the largest upstream Fortran
-    # arrays, plus L-BFGS-B workspace. It is a launch guard, not a profiler.
+    # This is a conservative model of the largest ROHSA-FITS arrays, plus L-BFGS-B workspace. It is a
+    # launch guard, not a profiler, and must stay an upper bound of the real peak.
+    # The float32 copy read by cfitsio is freed after conversion to the float64 `data` (patch 0011), so
+    # it only adds to the load-time peak (12 bytes per voxel), which the later peak exceeds.
     data_original = 8 * nv * original_pixels
     data_padded = 8 * nv * padded_pixels
     grid_params = 8 * 3 * n_gauss * padded_pixels
     bounds_and_beta = 8 * 5 * n_beta
     lbfgs_work = 8 * (2 * m * n_beta + 5 * n_beta + 11 * m * m + 8 * m)
-    # Production calls f_g_cube_fast, which reads beta and writes the gradient
-    # into g in place and keeps no residual cube; its own arrays are a few
-    # ny x nx maps (small_maps). The older, unused f_g_cube routine allocates a
-    # 3N x nv x ny x nx tensor and must not drive the launch estimate.
+    # Every call of the cost routines f_g_cube_fast and f_g_cube_fast_norm (mod_optimize.f90) allocates a
+    # residual cube (nv x ny x nx, float64) plus `params` and `deriv` (3N x ny x nx each), at the level
+    # being fitted; the last level is the padded full grid. Counting them at the padded size covers all
+    # levels (the coarser ones are smaller).
+    residual_cube = 8 * nv * padded_pixels
+    cost_params_deriv = 2 * 8 * 3 * n_gauss * padded_pixels
+    # Float32 output cube (x, y, 3N) and its float64 source `grid_params` at the original size, plus
+    # the small ny x nx maps of the cost routines (conv_*, image_*, fpix, std_map).
+    output_arrays = (4 + 8) * 3 * n_gauss * original_pixels
     small_maps = 8 * 20 * padded_pixels
 
     lower_bound = data_original + data_padded + grid_params + bounds_and_beta +
-                  lbfgs_work + small_maps
+                  lbfgs_work + residual_cube + cost_params_deriv + output_arrays + small_maps
     peak = ceil(Int, lower_bound * 1.15)
     return (;
         nx,
@@ -41,6 +48,8 @@ function rohsa_memory_estimate(nx::Int, ny::Int, nv::Int, n_gauss::Int, m::Int)
         data_original,
         data_padded,
         grid_params,
+        residual_cube,
+        cost_params_deriv,
         lbfgs_work,
         lower_bound,
         peak,
