@@ -157,6 +157,9 @@ contains
     ! v = C^T u on the padded grid, C being the convolution step of convolution_2D_mirror:
     ! output (i,j) reads extended(2+i+(m-kc), 2+j+(n-kc)) * kernel(dim_k-m+1, dim_k-n+1).
     allocate(v(dim_y+4, dim_x+4))
+    ! Each v(p,q) is a sum over the kernel only, in a fixed order, so columns run in parallel (OpenMP)
+    ! and the result is the same at any thread count.
+    !$omp parallel do private(p, m, n, i, j, acc) schedule(static)
     do q=1, dim_x+4
        do p=1, dim_y+4
           acc = 0._xp
@@ -172,14 +175,17 @@ contains
           v(p,q) = acc
        end do
     end do
+    !$omp end parallel do
 
     ! P^T: add every padded cell back onto the image pixel it was copied from (same loops as the
     ! padding in convolution_2D_mirror; its corner cells are zero and carry no gradient).
+    !$omp parallel do private(i) schedule(static)
     do j=1, dim_x
        do i=1, dim_y
           out(i,j) = v(2+i,2+j)
        end do
     end do
+    !$omp end parallel do
     do j=1, 2
        do i=1, dim_y
           out(i,j) = out(i,j) + v(2+i,j)

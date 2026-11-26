@@ -1,7 +1,7 @@
-From 792c4fa92de8b187fd77862adf2cc669885286a1 Mon Sep 17 00:00:00 2001
+From 2bf4a57d537cf18b264a1861cf754dd77e283091 Mon Sep 17 00:00:00 2001
 From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
 Date: Wed, 25 Nov 2026 23:06:37 +0500
-Subject: [PATCH 13/14] Checkpoints of the full-resolution fit and its own
+Subject: [PATCH 14/15] Checkpoints of the full-resolution fit and its own
  evaluation limit
 
 Local, opt-in patch. maxiter only counts f and g evaluations and is checked by
@@ -45,7 +45,7 @@ index 0d56399..93142bb 100644
  
  main.o: main.f90
 diff --git a/src/mod_array.f90 b/src/mod_array.f90
-index 02f9e8c..3d548e0 100644
+index 0d09d22..899aca0 100644
 --- a/src/mod_array.f90
 +++ b/src/mod_array.f90
 @@ -7,7 +7,20 @@ module mod_array

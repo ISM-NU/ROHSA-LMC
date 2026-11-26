@@ -1,7 +1,7 @@
-From f3924ddf254d2d53eebb91d2ab9de475bfa53106 Mon Sep 17 00:00:00 2001
+From a19916c45eb486732dfae786b93e97918ca2cfe5 Mon Sep 17 00:00:00 2001
 From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
 Date: Wed, 25 Nov 2026 23:08:27 +0500
-Subject: [PATCH 14/14] Optional live channel range per pixel (filename_range)
+Subject: [PATCH 15/15] Optional live channel range per pixel (filename_range)
 
 Local, opt-in patch. Mosaics of observing blocks give each pixel its own
 contiguous range of observed channels, with fill zeros outside it and no data
@@ -40,7 +40,7 @@ with the full range at every pixel of a power-of-two map is byte-identical too.
  5 files changed, 255 insertions(+), 13 deletions(-)
 
 diff --git a/src/mod_array.f90 b/src/mod_array.f90
-index 3d548e0..98ce6b6 100644
+index 899aca0..7cf7875 100644
 --- a/src/mod_array.f90
 +++ b/src/mod_array.f90
 @@ -8,7 +8,7 @@ module mod_array
