@@ -12,7 +12,11 @@
    "chi2_assumed_per_voxel": 0.9689147170016172,
    "model_truth_rms_in_sigma": 0.3022571447041231,
    "components_gt_3sigma0_per_pixel": 6.572265625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -25,7 +29,11 @@
    "chi2_assumed_per_voxel": 0.9324113701947594,
    "model_truth_rms_in_sigma": 0.34017744054074,
    "components_gt_3sigma0_per_pixel": 10.7275390625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -38,7 +46,11 @@
    "chi2_assumed_per_voxel": 0.9622218598130193,
    "model_truth_rms_in_sigma": 0.31229977563251793,
    "components_gt_3sigma0_per_pixel": 7.243408203125,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -51,7 +63,11 @@
    "chi2_assumed_per_voxel": 0.9616520034878467,
    "model_truth_rms_in_sigma": 0.3022517180823138,
    "components_gt_3sigma0_per_pixel": 6.664306640625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -64,7 +80,11 @@
    "chi2_assumed_per_voxel": 0.9741965922652075,
    "model_truth_rms_in_sigma": 0.3007746793569201,
    "components_gt_3sigma0_per_pixel": 8.398193359375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -77,7 +97,11 @@
    "chi2_assumed_per_voxel": 0.9582819589294991,
    "model_truth_rms_in_sigma": 0.3123756494507283,
    "components_gt_3sigma0_per_pixel": 9.03955078125,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -90,7 +114,11 @@
    "chi2_assumed_per_voxel": 0.9461803274010959,
    "model_truth_rms_in_sigma": 0.33294766034174517,
    "components_gt_3sigma0_per_pixel": 9.7041015625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -103,7 +131,11 @@
    "chi2_assumed_per_voxel": 0.9547532545637513,
    "model_truth_rms_in_sigma": 0.32087152819312237,
    "components_gt_3sigma0_per_pixel": 8.52880859375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -116,7 +148,11 @@
    "chi2_assumed_per_voxel": 1.1190781643672771,
    "model_truth_rms_in_sigma": 0.346934734856907,
    "components_gt_3sigma0_per_pixel": 10.24462890625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -129,7 +165,11 @@
    "chi2_assumed_per_voxel": 1.1133450662080995,
    "model_truth_rms_in_sigma": 0.3559834821510313,
    "components_gt_3sigma0_per_pixel": 13.770263671875,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -142,7 +182,11 @@
    "chi2_assumed_per_voxel": 1.1193465832030771,
    "model_truth_rms_in_sigma": 0.3504089198471272,
    "components_gt_3sigma0_per_pixel": 13.965576171875,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -155,7 +199,11 @@
    "chi2_assumed_per_voxel": 1.1164592604307015,
    "model_truth_rms_in_sigma": 0.3514074397661791,
    "components_gt_3sigma0_per_pixel": 12.501953125,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -168,7 +216,11 @@
    "chi2_assumed_per_voxel": 1.1004120503314736,
    "model_truth_rms_in_sigma": 0.3676193928213157,
    "components_gt_3sigma0_per_pixel": 14.22265625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -181,7 +233,11 @@
    "chi2_assumed_per_voxel": 1.1095215298002972,
    "model_truth_rms_in_sigma": 0.3566143583473943,
    "components_gt_3sigma0_per_pixel": 13.7880859375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -194,7 +250,11 @@
    "chi2_assumed_per_voxel": 1.067850632528417,
    "model_truth_rms_in_sigma": 0.38450856714533554,
    "components_gt_3sigma0_per_pixel": 15.105712890625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "scalar",
@@ -207,7 +267,11 @@
    "chi2_assumed_per_voxel": 1.1279722968216137,
    "model_truth_rms_in_sigma": 0.34414540991279946,
    "components_gt_3sigma0_per_pixel": 9.8349609375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -220,7 +284,11 @@
    "chi2_assumed_per_voxel": 0.8822073271522126,
    "model_truth_rms_in_sigma": 0.3006165980066699,
    "components_gt_3sigma0_per_pixel": 6.601318359375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -233,7 +301,11 @@
    "chi2_assumed_per_voxel": 0.8564222878551934,
    "model_truth_rms_in_sigma": 0.3374074296649704,
    "components_gt_3sigma0_per_pixel": 10.949462890625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -246,7 +318,11 @@
    "chi2_assumed_per_voxel": 0.8748960158900146,
    "model_truth_rms_in_sigma": 0.3124860496974821,
    "components_gt_3sigma0_per_pixel": 7.53173828125,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -259,7 +335,11 @@
    "chi2_assumed_per_voxel": 0.8730543573627384,
    "model_truth_rms_in_sigma": 0.304964840441493,
    "components_gt_3sigma0_per_pixel": 6.925537109375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -272,7 +352,11 @@
    "chi2_assumed_per_voxel": 0.8881811582372584,
    "model_truth_rms_in_sigma": 0.300300700499039,
    "components_gt_3sigma0_per_pixel": 8.515380859375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -285,7 +369,11 @@
    "chi2_assumed_per_voxel": 0.8747578159474323,
    "model_truth_rms_in_sigma": 0.3111655185024496,
    "components_gt_3sigma0_per_pixel": 9.079833984375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -298,7 +386,11 @@
    "chi2_assumed_per_voxel": 0.8638624823124195,
    "model_truth_rms_in_sigma": 0.3321512143929618,
    "components_gt_3sigma0_per_pixel": 9.87890625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -311,7 +403,11 @@
    "chi2_assumed_per_voxel": 0.8711647653239184,
    "model_truth_rms_in_sigma": 0.3192152434973413,
    "components_gt_3sigma0_per_pixel": 8.520751953125,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -324,7 +420,11 @@
    "chi2_assumed_per_voxel": 0.8566728520565511,
    "model_truth_rms_in_sigma": 0.34080690554440407,
    "components_gt_3sigma0_per_pixel": 10.287353515625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -337,7 +437,11 @@
    "chi2_assumed_per_voxel": 0.8553206975000938,
    "model_truth_rms_in_sigma": 0.3505399653151863,
    "components_gt_3sigma0_per_pixel": 13.754638671875,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -350,7 +454,11 @@
    "chi2_assumed_per_voxel": 0.8616893721807452,
    "model_truth_rms_in_sigma": 0.3432877300646622,
    "components_gt_3sigma0_per_pixel": 13.7431640625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -363,7 +471,11 @@
    "chi2_assumed_per_voxel": 0.85538135852762,
    "model_truth_rms_in_sigma": 0.345180118001767,
    "components_gt_3sigma0_per_pixel": 12.361083984375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -376,7 +488,11 @@
    "chi2_assumed_per_voxel": 0.8470032130239601,
    "model_truth_rms_in_sigma": 0.36194498725227137,
    "components_gt_3sigma0_per_pixel": 14.290771484375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -389,7 +505,11 @@
    "chi2_assumed_per_voxel": 0.8558634829042434,
    "model_truth_rms_in_sigma": 0.3476492689355501,
    "components_gt_3sigma0_per_pixel": 13.59912109375,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -402,7 +522,11 @@
    "chi2_assumed_per_voxel": 0.8382131853043826,
    "model_truth_rms_in_sigma": 0.37099991541593524,
    "components_gt_3sigma0_per_pixel": 15.161376953125,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   },
   {
    "arm": "cube",
@@ -415,7 +539,11 @@
    "chi2_assumed_per_voxel": 0.8613323492458166,
    "model_truth_rms_in_sigma": 0.33968563488508285,
    "components_gt_3sigma0_per_pixel": 10.134765625,
-   "last_level_stop": "STOP:"
+   "last_level_stop": "STOP: TOTAL NO. of f AND g EVALUATIONS EXCEEDS LIMIT",
+   "last_level_class": "limit",
+   "levels": 6,
+   "levels_at_limit": 6,
+   "levels_converged": 0
   }
  ],
  "narrow_share": {
@@ -452,5 +580,15 @@
   "scalar": 1.0210236123968122,
   "cube": 0.8615108607132809
  },
- "stops_not_at_limit": 32
+ "last_level_class_counts": {
+  "limit": 32,
+  "converged": 0,
+  "other": 0,
+  "none": 0
+ },
+ "level_totals": {
+  "levels": 192,
+  "at_limit": 192,
+  "converged": 0
+ }
 }

@@ -7,7 +7,7 @@
 
 chi2 per voxel against the sigma each arm assumed: scalar 1.021, cube 0.862 (medians).
 Rule: cube lower in 6 of 16 pairs, median ratio cube/scalar 1.01: no effect.
-Last cube level not stopped at the evaluation limit: 32 of 32 runs.
+Last level stopped at the evaluation limit: 32 of 32 runs; levels at the limit: 192 of 192, converged: 0.
 
 | arm | truth | draw | narrow share | bright | chi2 true | chi2 assumed | model-truth rms |
 |---|---|---|---|---|---|---|---|

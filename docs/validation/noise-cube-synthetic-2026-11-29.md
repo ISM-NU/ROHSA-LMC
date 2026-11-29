@@ -93,8 +93,9 @@ at least 14 for "removes", and calls at most 10 "no effect"), and the median rat
 | model minus truth, rms in true sigma | 0.3422 | 0.3385 | 14 of 16 |
 
 chi2 per voxel against the noise each arm assumed: scalar 1.021, cube 0.862 (medians); the scalar arm's value is
-above 1 in the bright voxels, as expected. In 32 of 32 runs the last level did not stop at
-the evaluation limit.
+above 1 in the bright voxels, as expected. Every level of all 32 runs
+(192 of 192) stopped at the evaluation limit, none at convergence, so both arms are compared at the same unconverged
+budget; the "no effect" verdict holds only at that budget.
 
 **The artefact share is unstable between noise draws, and the noise weight does not touch that.** In both arms the
 narrow share of one truth ranges over two to three orders of magnitude between noise draws: truth 1 from 0.002 to
