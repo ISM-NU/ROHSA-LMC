@@ -1,7 +1,7 @@
 # Noise cube on synthetic broad-line cubes (2026-11-29)
 
-Status: declaration (written and committed before any fit of the check; results are added below it). Validation
-evidence once the results section is filled. Not independently reviewed.
+Status: results, not independently reviewed. The declaration (Question to Limits) was committed before any fit and is
+unchanged; the results follow it. Validation evidence.
 
 ## Question
 
@@ -78,4 +78,43 @@ not say whether the scalar arm's extra narrow column is the whole story for any 
 
 ## Results
 
-Not yet run.
+Job 57917 (Irgetas, ifort 2023.2, 32 runs of one thread, 3 minutes). Full tables: `noise-cube-synthetic-2026-11-29-tables/results.md`
+and `results.json`. Gate passed: in every bin of T with at least 100000 voxels the realised noise over the true sigma has
+standard deviation 0.997 to 1.003; the smallest true width is 3.10 km/s (truth 1) and 3.19 km/s (truth 2).
+
+**Verdict by the declared rule: no effect.** The cube arm has the lower narrow share in 6 of 16 pairs (the rule needs
+at least 14 for "removes", and calls at most 10 "no effect"), and the median ratio cube over scalar is 1.01. [measured]
+
+| quantity (medians over 16 pairs) | scalar sigma0 | true noise cube | cube lower in |
+|---|---|---|---|
+| narrow share, all pixels (sigma < 2.03 km/s) | 0.00643 | 0.00647 | 6 of 16 |
+| narrow share, bright pixels (peak S/N > 70) | 0.00583 | 0.00435 | 6 of 16 |
+| chi2 per voxel against the true noise | 0.8622 | 0.8615 | 13 of 16 |
+| model minus truth, rms in true sigma | 0.3422 | 0.3385 | 14 of 16 |
+
+chi2 per voxel against the noise each arm assumed: scalar 1.021, cube 0.862 (medians); the scalar arm's value is
+above 1 in the bright voxels, as expected. In 32 of 32 runs the last level did not stop at
+the evaluation limit.
+
+**The artefact share is unstable between noise draws, and the noise weight does not touch that.** In both arms the
+narrow share of one truth ranges over two to three orders of magnitude between noise draws: truth 1 from 0.002 to
+0.123 (scalar) and 0.004 to 0.133 (cube); truth 2 from 0.0000 to 0.056 (scalar) and 0.0001 to 0.051 (cube). The same
+draws are high in both arms (truth 1 draw 1: 0.123 scalar, 0.133 cube; truth 2 draw 6: 0.056 and 0.051). The draw
+decides how much narrow column ROHSA invents; the arm does not. So the sign count above is dominated by that shared
+draw effect and says little beyond "no consistent shift"; the pair medians are within 1% of each other. The bright
+pixels show the same picture (median 0.0058 against 0.0044, also 6 of 16 pairs; one draw dominates the spread).
+[measured]
+
+What the cube does change here is the fit quality, a little: chi2 against the true noise and the distance of the model
+from the noise-free truth are lower with the true noise in 13 and 14 of 16 pairs, by under 1% in the medians
+(0.8622 to 0.8615 and 0.3422 to 0.3385). Descriptive, no rule was declared for them.
+
+**Checks in the same job.** (i) The scalar arm of pair (1, 0) with the build from before the patch and the patched
+build (both ifort) gives identical output bytes. (ii) The cube arm of pair (1, 0) on 4 threads gives the same bytes as
+on 1. Both passed (`BYTE_IDENTICAL` in the job log).
+
+**What this says and does not say.** With white noise that grows with brightness (up to a factor 1.8), weighting by the
+true noise does not reduce the narrow column that ROHSA puts into a cube with no narrow line, within these two
+truths. [inferred] The artefact here is draw-to-draw noise fitting that the per-voxel weight does not remove. It does not follow
+that brightness-dependent noise is irrelevant for a real cube: the limits above (white noise, factor at most 1.8, two
+truths, ROHSA-FITS coarse rule, exact sigma) still hold.
