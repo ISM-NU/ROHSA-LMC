@@ -66,7 +66,9 @@ compare ROHSA products against default VGT outputs.
 
 Edit `configs/rohsa/full_cube.toml` to choose the input cube, output directory, crop,
 visual-output setting, FITS output extension, and every ROHSA parameter. The
-checked-in values mirror `upstream/ROHSA/ROHSApy.ipynb`; there is no
+checked-in values are the defaults of `upstream/ROHSA/ROHSApy.ipynb`, a
+starting point for a new run. They are not the settings of any production LMC run;
+those are set in the experiment repository's own configs. There is no
 project-specific hidden preset.
 
 Set `fits_extension = ".fits.fz"` to write ROHSA FITS products through the same

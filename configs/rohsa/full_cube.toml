@@ -1,8 +1,9 @@
 # Run: full cube, default settings
 # ROHSA preprocessing config.
 #
-# These ROHSA parameter values mirror upstream/ROHSA/ROHSApy.ipynb. Edit this
-# file directly when you want to change the preprocessing run.
+# These ROHSA parameter values are the defaults of upstream/ROHSA/ROHSApy.ipynb,
+# a starting point, not the settings of a production run. Edit this file directly
+# when you want to change the preprocessing run.
 
 [input]
 input = "data/exp_raw/Tb_combined_mw_full_hnv_resOG_reprojected_on_gass.fits"
