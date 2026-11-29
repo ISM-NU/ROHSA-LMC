@@ -47,7 +47,7 @@ function print_rohsa_preflight(regions, nv::Int, n_gauss_values, opts)
             " (memory_gb=", opts["memory-gb"], ", safe_memory_fraction=", opts["safe-memory-fraction"], ")")
     unsafe = false
     for region in regions
-        estimate = rohsa_memory_estimate(region.nx, region.ny, nv, max_n, m)
+        estimate = rohsa_memory_estimate(region.nx, region.ny, nv, max_n, m; noise_cube=!isempty(opts["noise-cube"]))
         @printf("ROHSA preflight [%s]: output=%dx%dx%d padded=%dx%d N=%d m=%d estimated peak %.1f GiB\n",
                 region.label, region.nx, region.ny, nv, estimate.padded_side, estimate.padded_side,
                 max_n, m, estimate.peak_gib)
@@ -55,7 +55,8 @@ function print_rohsa_preflight(regions, nv::Int, n_gauss_values, opts)
             unsafe = true
             suggested = suggested_spatial_stride(region.source_nx, region.source_ny, nv, max_n, m, budget_gib)
             suggested_estimate = rohsa_memory_estimate(cld(region.source_nx, suggested),
-                                                       cld(region.source_ny, suggested), nv, max_n, m)
+                                                       cld(region.source_ny, suggested), nv, max_n, m;
+                                                       noise_cube=!isempty(opts["noise-cube"]))
             @printf("Suggested laptop config: spatial_stride = %d, derive_products = false, write_visuals = false (estimated %.1f GiB)\n",
                     suggested, suggested_estimate.peak_gib)
         end
@@ -133,6 +134,8 @@ function run_rohsa_preprocessing(opts)
                                                 spectral_kernel=opts["spectral-kernel"],
                                                 clip_negative=parse(Bool, opts["clip-negative"]),
                                                 noise_map=opts["noise-map"],
+                                                noise_cube=opts["noise-cube"],
+                                                regul=parse_bool(opts["regul"]),
                                                 holdout_mask=opts["holdout-mask"])
         push!(region_rows, Dict{String, Any}(
             "region" => region.label,
@@ -146,6 +149,7 @@ function run_rohsa_preprocessing(opts)
             "spectral_kernel_sigma_chan" => region_products.kernel_sigma_chan,
             "clip_negative" => opts["clip-negative"],
             "noise_map" => opts["noise-map"],
+            "noise_cube" => opts["noise-cube"],
             "holdout_mask" => opts["holdout-mask"],
             "fits_path" => region_products.fits_path,
         ))

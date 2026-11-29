@@ -1,0 +1,480 @@
+From 9132ce2d65d59e72d2478f5f92e5dce6d1554ebc Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 13:27:09 +0500
+Subject: [PATCH 16/16] Optional noise cube: weight the data term by 1 /
+ sigma(v,y,x)^2
+
+Local, opt-in patch. The data term of ROHSA weights each pixel by one noise
+level (std_map). With filename_noise_cube, every voxel has its own sigma, so
+noise that grows with brightness or varies along the spectrum can enter the fit.
+
+Input. A float32 FITS with the shape of the data cube, read like the data
+(read_noise_cube, mod_fits). sigma NaN or <= 0 gives weight 0 at the
+full-resolution level; +Inf is a voxel without information at every level.
+With a noise cube, noise and filename_noise are not used and std_map is set to
+1 (unused). Not supported together with filename_range or lym (stop with a
+message).
+
+Cost and gradient. f_g_cube_fast and f_g_cube_fast_norm use 0.5 * sum(w *
+residual**2) per pixel and the weighted residual residual * w in the gradient
+(w = 1 / sigma**2, mod_array noise_w), through myfunc_spec_weighted and
+data_gradient_w. The scalar path is untouched: a run without a noise cube is
+byte-identical to before. The regularisation terms do not change. The summation
+order is unchanged, so the output does not depend on the number of threads.
+f_g_cube_fast_nopow stops if a noise cube is set (unused routine).
+
+Coarse levels. Per channel, the rule of the noise map: sigma_coarse =
+sqrt(sum sigma^2) / N_children over the (size / nside)^2 spatial children of the
+padded grid, w = 1 / sigma_coarse^2 (noise_weights_coarse). A noise cube that
+repeats one noise map gives that map's weights exactly. The level-0 fit of the
+mean spectrum and the initial spectrum stay unweighted, as with a noise map.
+
+At the full-resolution level the weights replace sigma in place
+(noise_weights_full), so no second data-sized cube is kept.
+---
+ src/main.f90          |  4 ++-
+ src/mod_array.f90     | 13 +++++++-
+ src/mod_fits.f90      | 27 +++++++++++++++-
+ src/mod_functions.f90 | 60 ++++++++++++++++++++++++++++++++++-
+ src/mod_inout.f90     |  4 +--
+ src/mod_optimize.f90  | 73 +++++++++++++++++++++++++++++++++++++------
+ src/mod_rohsa.f90     | 36 +++++++++++++++++++--
+ 7 files changed, 199 insertions(+), 18 deletions(-)
+
+diff --git a/src/main.f90 b/src/main.f90
+index 2c965a8..3264004 100644
+--- a/src/main.f90
++++ b/src/main.f90
+@@ -7,6 +7,7 @@ program ROHSA
+   use mod_inout
+   use mod_rohsa
+   use mod_fits
++  use mod_array, only: filename_noise_cube
+   
+   implicit none
+ 
+@@ -143,7 +144,8 @@ program ROHSA
+      call read_output(fileinit, data_init, n_gauss, shape(data))
+   end if
+ 
+-  if (noise .eqv. .true.) then
++  ! With a noise cube (filename_noise_cube, read in main_rohsa) the noise map is not used
++  if ((noise .eqv. .true.) .and. len_trim(filename_noise_cube) == 0) then
+      if (filename_noise == " ") then
+         print*, "--> noise = .true. (no input rms map)"
+      end if
+diff --git a/src/mod_array.f90 b/src/mod_array.f90
+index 7cf7875..bdd1ef6 100644
+--- a/src/mod_array.f90
++++ b/src/mod_array.f90
+@@ -8,7 +8,7 @@ module mod_array
+ 
+   public :: convolution_2D_mirror, convolution_2D_mirror_adjoint, ravel_2D, ravel_3D, unravel_3D, mean, std, &
+        std_2D, mean_2D, max_2D, ravel_3D_abs, unravel_3D_abs, maxiter_last, checkpoint_at, checkpoint_prefix, &
+-       ckpt_level_active, filename_range, use_range, range_lo, range_hi
++       ckpt_level_active, filename_range, use_range, range_lo, range_hi, filename_noise_cube, use_noise_cube, noise_w
+ 
+   !! Budget study switches (local patch, all off by default: a run that sets none of them is unchanged).
+   !! maxiter_last > 0: evaluation limit of the full-resolution level only; the coarser levels keep maxiter.
+@@ -32,6 +32,17 @@ module mod_array
+   logical, save :: use_range = .false.
+   integer, save, dimension(:,:), allocatable :: range_lo, range_hi
+ 
++  !! Noise cube (local patch, opt-in; a run without filename_noise_cube is unchanged).
++  !! Instead of one noise level per pixel (std_map), every voxel has its own sigma(v,y,x). The data term is
++  !! 0.5 * sum(residual**2 * noise_w) with noise_w = 1 / sigma**2, and the gradient uses the same weights; the
++  !! regularisation terms do not change. A voxel whose sigma is NaN or <= 0 gets weight 0 at the full-resolution
++  !! level (the cube version of a pixel with noise 0; at coarse levels it still counts as a child of noise 0, as
++  !! in the noise map); sigma = +Inf is a voxel without information at every level. noise_w holds the weights of the level being fitted (dim_v, dim_y, dim_x
++  !! as the cube of that level); mod_rohsa sets it before each update. With a noise cube std_map is not used.
++  character(len=512), save :: filename_noise_cube = ''
++  logical, save :: use_noise_cube = .false.
++  real(xp), save, dimension(:,:,:), allocatable :: noise_w
++
+   
+ contains
+ 
+diff --git a/src/mod_fits.f90 b/src/mod_fits.f90
+index 02cc77e..4266278 100644
+--- a/src/mod_fits.f90
++++ b/src/mod_fits.f90
+@@ -8,7 +8,7 @@ module mod_fits
+   
+   private
+   
+-  public :: read_fits2D, read_fits, readp_fits, writefits2D, writefits3D, roll_fits, unroll_fits, roll_fits2D
++  public :: read_fits2D, read_fits, readp_fits, writefits2D, writefits3D, roll_fits, unroll_fits, roll_fits2D, read_noise_cube
+ 
+ contains
+ 
+@@ -254,4 +254,29 @@ contains
+     
+   end subroutine roll_fits2D
+ 
++
++  subroutine read_noise_cube(filename, sigma, dim_data)
++    !! Read a noise cube: a float32 FITS with the shape of the data cube (same file layout as the data), rolled to
++    !! (v,y,x) like the data. Voxels whose sigma is NaN or <= 0 are set to 0 (no weight at the full-resolution level).
++    implicit none
++
++    character(len=512), intent(in) :: filename
++    real(xp), intent(inout), dimension(:,:,:), allocatable :: sigma
++    integer, intent(in), dimension(3) :: dim_data !! shape of the data cube (v,y,x)
++
++    real(kind=4), allocatable, dimension(:,:,:) :: array
++
++    call read_fits(filename, array)
++    if (size(array,1) /= dim_data(3) .or. size(array,2) /= dim_data(2) .or. size(array,3) /= dim_data(1)) then
++       print*, "noise cube: shape (x,y,v) = ", shape(array), " but the data cube is ", dim_data(3), dim_data(2), dim_data(1)
++       stop "noise cube: wrong shape"
++    end if
++    call roll_fits(array, sigma)
++    deallocate(array)
++    ! NaN and sigma <= 0 become 0. +Inf stays: it is a voxel without information, weight 0 at every level.
++    where (.not. (sigma > 0._xp))
++       sigma = 0._xp
++    end where
++  end subroutine read_noise_cube
++
+ end module mod_fits
+diff --git a/src/mod_functions.f90 b/src/mod_functions.f90
+index 7ebb8d7..f63ed2d 100644
+--- a/src/mod_functions.f90
++++ b/src/mod_functions.f90
+@@ -12,7 +12,7 @@ module mod_functions
+   
+   public :: mean_array, mean_map, dim2nside, dim_data2dim_cube, reshape_up, reshape_down, go_up_level, init_spectrum, &
+        upgrade, update, set_stdmap, std_spectrum, mean_spectrum, max_spectrum, init_grid_params, reshape_noise_up, &
+-       sum_map_square, mean_array_live, noise_map_live
++       sum_map_square, mean_array_live, noise_map_live, noise_weights_coarse, noise_weights_full
+ 
+ contains
+     
+@@ -284,6 +284,64 @@ contains
+   end subroutine noise_map_live
+ 
+ 
++  subroutine noise_weights_coarse(nside, sigma, w)
++    !! Weights of the data term at a coarse level for a noise cube. For each channel the same rule as the coarse
++    !! noise map (sum_map_square, then sqrt(sum sigma^2) / N_children in mod_rohsa): the noise of the average of the
++    !! N_children = (size / nside)^2 spatial children, here per channel; w = 1 / sigma_coarse^2, 0 where
++    !! sigma_coarse is not > 0. A noise cube that does not depend on the channel gives the weights of the
++    !! noise map it repeats.
++    implicit none
++
++    integer, intent(in) :: nside !! coarse pixels per axis
++    real(xp), intent(in), dimension(:,:,:), allocatable :: sigma !! full-resolution noise cube (padded, v,y,x)
++    real(xp), intent(inout), dimension(:,:,:), allocatable :: w !! weights of the level (v,nside,nside)
++
++    integer :: i, j, k, l, n, y, x
++    real(xp), dimension(:), allocatable :: acc
++
++    allocate(acc(size(sigma, dim=1)))
++    n = size(sigma, dim=2) / nside
++
++    do i=1,nside
++       do j=1,nside
++          acc = 0._xp
++          do k=1,n
++             do l=1,n
++                y = k+((i-1)*n)
++                x = l+((j-1)*n)
++                acc = acc + sigma(:,y,x)**2._xp
++             enddo
++          enddo
++          acc = sqrt(acc) / real(n*n,xp)
++          where (acc > 0._xp)
++             w(:,i,j) = 1._xp / (acc * acc)
++          elsewhere
++             w(:,i,j) = 0._xp
++          end where
++       enddo
++    enddo
++
++    deallocate(acc)
++  end subroutine noise_weights_coarse
++
++
++  subroutine noise_weights_full(sigma, w)
++    !! Weights 1 / sigma^2 of the full-resolution level (0 where sigma is not > 0). Done in place and handed over
++    !! to w, so no second data-sized cube exists; sigma is not allocated afterwards.
++    implicit none
++
++    real(xp), intent(inout), dimension(:,:,:), allocatable :: sigma
++    real(xp), intent(inout), dimension(:,:,:), allocatable :: w
++
++    where (sigma > 0._xp)
++       sigma = 1._xp / (sigma * sigma)
++    elsewhere
++       sigma = 0._xp
++    end where
++    call move_alloc(sigma, w)
++  end subroutine noise_weights_full
++
++
+   subroutine go_up_level(cube_params)
+     !! Projection of the solution at next level (nside += 1)
+     implicit none
+diff --git a/src/mod_inout.f90 b/src/mod_inout.f90
+index fed1e9b..01178e0 100644
+--- a/src/mod_inout.f90
++++ b/src/mod_inout.f90
+@@ -3,7 +3,7 @@ module mod_inout
+   !! This module read the input user parameters (parameters.txt file / data / noise if true)
+   use mod_constants
+   use mod_convert
+-  use mod_array, only: maxiter_last, checkpoint_at, checkpoint_prefix, filename_range
++  use mod_array, only: maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, filename_noise_cube
+   
+   implicit none
+   
+@@ -52,7 +52,7 @@ contains
+          lambda_mu, lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, amp_fact_init, &
+          sig_init, lb_sig_init, ub_sig_init, lb_sig, ub_sig, init_option, maxiter_init, maxiter, m, noise, regul, &
+          descent, lstd, ustd, iprint, iprint_init, save_grid, lym, init_grid, fileinit, init_spec, norm_var, &
+-         maxiter_last, checkpoint_at, checkpoint_prefix, filename_range
++         maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, filename_noise_cube
+     
+     open(unit=11, file=filename_parameters, status="old", iostat=ios)
+     if (ios /= 0) stop "opening file error"
+diff --git a/src/mod_optimize.f90 b/src/mod_optimize.f90
+index 3a7a0f3..0427841 100644
+--- a/src/mod_optimize.f90
++++ b/src/mod_optimize.f90
+@@ -75,6 +75,18 @@ contains
+   end function  myfunc_spec
+ 
+   
++  !! Weighted version of myfunc_spec for a noise cube: 0.5 * sum(w * residual**2), w = 1 / sigma(v)**2 of this
++  !! pixel's spectrum (0 where a voxel carries no weight). Only used with a noise cube (mod_array use_noise_cube).
++  pure function myfunc_spec_weighted(residual, w)
++    implicit none
++
++    real(xp), intent(in), dimension(:) :: residual, w
++    real(xp) :: myfunc_spec_weighted
++
++    myfunc_spec_weighted = 0.5_xp * sum(w * residual * residual)
++  end function myfunc_spec_weighted
++
++
+   ! Griadient of the objective function to minimize for a spectrum
+   subroutine mygrad_spec(n_gauss, gradient, residual, params, dim_v)
+     implicit none
+@@ -162,6 +174,31 @@ contains
+   end subroutine data_gradient
+ 
+ 
++  !! data_gradient for a noise cube: the weighted residual is residual(k) * w(k) with w = 1 / sigma(k)**2 of this
++  !! pixel, instead of residual(k) / std**2 with one std for the whole spectrum. A separate routine so that the
++  !! scalar-noise path keeps its rounding.
++  subroutine data_gradient_w(k0, k1, a, mu, sig, residual, w, dim_v, d_a, d_mu, d_sig)
++    implicit none
++
++    integer, intent(in) :: k0, k1, dim_v
++    real(xp), intent(in) :: a, mu, sig
++    real(xp), intent(in) :: residual(dim_v), w(dim_v)
++    real(xp), intent(inout) :: d_a, d_mu, d_sig
++
++    integer :: k
++    real(xp) :: ee, rr
++
++!GCC$ novector
++    do k=k0, k1
++       ee = exp( ( -(real(k,xp) - mu)**2._xp) / (2._xp * sig**2._xp))
++       rr = residual(k) * w(k)
++       d_a = d_a + ee * rr
++       d_mu = d_mu + (a * ( real(k,xp) - mu ) / (sig**2._xp) * ee) * rr
++       d_sig = d_sig + (a * ( real(k,xp) - mu )**2._xp / (sig**3._xp) * ee) * rr
++    end do
++  end subroutine data_gradient_w
++
++
+   !! Live channel range of pixel (i,j) (mod_array use_range): the channels kf..kl whose residual carries weight.
+   !! 1..dim_v without a range file; kf > kl means the pixel has no data term.
+   pure subroutine pixel_range(i, j, dim_v, kf, kl)
+@@ -264,7 +301,10 @@ contains
+              call mask_residual(residual_1D, dim_v, kf, kl)
+           end if
+           residual(:,i,j) = residual_1D
+-          if (std_map(i,j) > 0._xp) then
++          if (use_noise_cube) then
++             ! Noise cube: every voxel has its own weight 1 / sigma**2 (0 = no weight), std_map is not used
++             fpix(i,j) = myfunc_spec_weighted(residual_1D, noise_w(:,i,j))
++          else if (std_map(i,j) > 0._xp) then
+              fpix(i,j) = myfunc_spec(residual_1D)/std_map(i,j)**2._xp
+           end if
+        end do
+@@ -274,7 +314,7 @@ contains
+     !$omp end parallel
+     do j=1, dim_x
+        do i=1, dim_y
+-          if (std_map(i,j) > 0._xp) then
++          if (use_noise_cube .or. std_map(i,j) > 0._xp) then
+              f = f + fpix(i,j)
+           end if
+        end do
+@@ -312,7 +352,11 @@ contains
+        !$omp parallel do private(j, kf, kl) schedule(static)
+        do l=1, dim_x
+           do j=1, dim_y
+-             if (std_map(j,l) > 0._xp) then
++             if (use_noise_cube) then
++                call data_gradient_w(1, dim_v, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
++                     params(3+(3*(i-1)),j,l), residual(:,j,l), noise_w(:,j,l), dim_v, deriv(1+(3*(i-1)),j,l), &
++                     deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
++             else if (std_map(j,l) > 0._xp) then
+                 ! All channels of the live range (1..dim_v without a range file)
+                 call pixel_range(j, l, dim_v, kf, kl)
+                 call data_gradient(kf, kl, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
+@@ -419,7 +463,10 @@ contains
+              call mask_residual(residual_1D, dim_v, kf, kl)
+           end if
+           residual(:,i,j) = residual_1D
+-          if (std_map(i,j) > 0._xp) then
++          if (use_noise_cube) then
++             ! Noise cube: every voxel has its own weight 1 / sigma**2 (0 = no weight), std_map is not used
++             fpix(i,j) = myfunc_spec_weighted(residual_1D, noise_w(:,i,j))
++          else if (std_map(i,j) > 0._xp) then
+              fpix(i,j) = myfunc_spec(residual_1D)/std_map(i,j)**2._xp
+           end if
+        end do
+@@ -429,7 +476,7 @@ contains
+     !$omp end parallel
+     do j=1, dim_x
+        do i=1, dim_y
+-          if (std_map(i,j) > 0._xp) then
++          if (use_noise_cube .or. std_map(i,j) > 0._xp) then
+              f = f + fpix(i,j)
+           end if
+        end do
+@@ -469,7 +516,7 @@ contains
+        !$omp parallel do private(j, delta, start, finish, kf, kl) schedule(static)
+        do l=1, dim_x
+           do j=1, dim_y
+-             if (std_map(j,l) > 0._xp) then
++             if (use_noise_cube .or. std_map(j,l) > 0._xp) then
+                 delta = 5._xp * params(3+(3*(i-1)),j,l)
+                 start = int(params(2+(3*(i-1)),j,l) - delta)
+                 finish = int(params(2+(3*(i-1)),j,l) + delta)
+@@ -483,9 +530,15 @@ contains
+                 call pixel_range(j, l, dim_v, kf, kl)
+                 start = max(start, kf)
+                 finish = min(finish, kl)
+-                call data_gradient(start, finish, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
+-                     params(3+(3*(i-1)),j,l), residual(:,j,l), dim_v, std_map(j,l), deriv(1+(3*(i-1)),j,l), &
+-                     deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
++                if (use_noise_cube) then
++                   call data_gradient_w(start, finish, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
++                        params(3+(3*(i-1)),j,l), residual(:,j,l), noise_w(:,j,l), dim_v, deriv(1+(3*(i-1)),j,l), &
++                        deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
++                else
++                   call data_gradient(start, finish, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
++                        params(3+(3*(i-1)),j,l), residual(:,j,l), dim_v, std_map(j,l), deriv(1+(3*(i-1)),j,l), &
++                        deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
++                end if
+              end if
+              
+              deriv(1+(3*(i-1)),j,l) = deriv(1+(3*(i-1)),j,l) + (lambda_amp * conv_conv_amp(j,l))
+@@ -540,6 +593,8 @@ contains
+     real(xp), dimension(:), allocatable :: model
+     real(xp) :: gauss
+ 
++    if (use_noise_cube) stop "f_g_cube_fast_nopow: a noise cube is not supported"
++
+     allocate(deriv(3*n_gauss, dim_y, dim_x))
+     allocate(residual(dim_v, dim_y, dim_x))
+     allocate(b_params(n_gauss))
+diff --git a/src/mod_rohsa.f90 b/src/mod_rohsa.f90
+index b3c2282..09073ab 100644
+--- a/src/mod_rohsa.f90
++++ b/src/mod_rohsa.f90
+@@ -81,6 +81,8 @@ contains
+     real(xp), dimension(:,:,:), allocatable :: fit_params      !! parameters to optimize with cube mean at each iteration
+     real(xp), dimension(:,:), allocatable :: std_cube          !! standard deviation map fo the cube computed by ROHSA with lb and ub
+     real(xp), dimension(:,:), allocatable :: std_map           !! standard deviation map fo the cube computed by ROHSA with lb and ub
++    real(xp), dimension(:,:,:), allocatable :: noise_sigma     !! noise cube sigma(v,y,x) given by the user (opt-in, mod_array)
++    real(xp), dimension(:,:,:), allocatable :: noise_pad       !! the noise cube on the padded grid (hierarchical descent only)
+     real(xp), dimension(:), allocatable :: b_params            !! unknow average sigma
+     real(xp), dimension(:), allocatable :: mean_spect          !! mean spectrum of the observation
+     real(xp), dimension(:), allocatable :: guess_spect         !! params obtain fi the optimization of the std spectrum of the observation
+@@ -188,6 +190,17 @@ contains
+             count(lo_full <= hi_full .and. (lo_full > 1 .or. hi_full < dim_data(1)))
+     end if
+     
++    ! Noise cube (opt-in, mod_array): sigma(v,y,x) of every voxel replaces the noise map. It is read here and
++    ! turned into weights level by level; nothing below changes without it.
++    if (len_trim(filename_noise_cube) > 0) then
++       if (use_range) stop "noise cube: not supported with filename_range"
++       if (lym .eqv. .true.) stop "noise cube: not supported with lym"
++       call read_noise_cube(filename_noise_cube, noise_sigma, dim_data)
++       use_noise_cube = .true.
++       print*, "filename_noise_cube = '", trim(filename_noise_cube), "'"
++       print*, "noise cube voxels without weight = ", count(.not. (noise_sigma > 0._xp))
++    end if
++
+     write(*,*) "nside = ", nside
+ 
+     allocate(b_params(n_gauss))
+@@ -230,6 +243,13 @@ contains
+        std_cube = 0._xp
+        call reshape_up(data, cube, dim_data, dim_cube)
+ 
++       if (use_noise_cube) then
++          ! Same padding as the data; padded voxels have sigma 0, i.e. no weight
++          allocate(noise_pad(dim_cube(1), dim_cube(2), dim_cube(3)))
++          noise_pad = 0._xp
++          call reshape_up(noise_sigma, noise_pad, dim_data, dim_cube)
++       end if
++
+        if (use_range) then
+           ! Same padding as reshape_up; padded pixels have no data.
+           allocate(lo_cube(dim_cube(2), dim_cube(3)), hi_cube(dim_cube(2), dim_cube(3)))
+@@ -317,7 +337,11 @@ contains
+                 if (n > 0 .and. n < nside) then
+                    allocate(std_map(power, power))
+ 
+-                   if ((noise .eqv. .true.) .and. use_range) then
++                   if (use_noise_cube) then
++                      std_map = 1._xp ! not used with a noise cube
++                      allocate(noise_w(dim_cube(1), power, power))
++                      call noise_weights_coarse(power, noise_pad, noise_w)
++                   else if ((noise .eqv. .true.) .and. use_range) then
+                       call reshape_noise_up(std_data, std_cube, dim_data, dim_cube)
+                       call noise_map_live(power, std_cube, lo_cube, hi_cube, std_map)
+                    else if (noise .eqv. .true.) then
+@@ -335,6 +359,7 @@ contains
+                         lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, lb_sig, ub_sig, maxiter, &
+                         m, kernel, iprint, std_map, lym, c_lym, norm_var)
+                    uctime = wall_seconds()
++                   if (use_noise_cube) deallocate(noise_w)
+                    print*, "Time level = ", uctime-lctime, "seconds."
+                    print*, "Total time since started = ", (uctime - start), "seconds."
+                    ! print*, "Estimated total time", ((lctime - start) / 3600) + (((uctime-lctime) / 3600) * 4**(nside-n)), "hours."
+@@ -420,10 +445,14 @@ contains
+     print*, " "
+     print*, "Start updating last level."
+     print*, " "
+-    
++
++    if (allocated(noise_pad)) deallocate(noise_pad)
+     allocate(std_map(dim_data(2), dim_data(3)))
+     
+-    if (noise .eqv. .true.) then
++    if (use_noise_cube) then
++       std_map = 1._xp ! not used with a noise cube
++       call noise_weights_full(noise_sigma, noise_w)
++    else if (noise .eqv. .true.) then
+        std_map = std_data
+     else   
+        call set_stdmap(std_map, data, lstd, ustd)
+@@ -445,6 +474,7 @@ contains
+             lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, lb_sig, ub_sig, &
+             merge(maxiter_last, maxiter, maxiter_last > 0), m, kernel, iprint, std_map, lym, c_lym, norm_var)
+        ckpt_level_active = .false.
++       if (use_noise_cube) deallocate(noise_w)
+        uctime = wall_seconds()
+        print*, "Time = ", uctime-lctime, "seconds."
+        
+-- 
+2.56.1
+

@@ -80,6 +80,31 @@ the smoothing term is always on, so `regul_grad_adjoint = false` is an error (th
 that could reproduce it is 26f9552). Runs execute in the region directory, where ROHSA-FITS leaves a
 `fort.11` file; the timestep file is written only with `save_grid = true`.
 
+### Noise cube
+
+By default ROHSA weights the residuals of a pixel by one noise level, `1 / sigma(x, y)^2`: the cube's own estimate,
+or a 2D `noise_map`. When the noise depends on the channel (it grows with brightness in interferometric H I data), set
+`noise_cube` in `[input]` to a 3D FITS of the same shape as the crop, `sigma(x, y, v)` in the units of the cube
+(NAXIS1 = x, NAXIS2 = y, NAXIS3 = v, as the data). The data term and its gradient then use `1 / sigma(x, y, v)^2` per
+voxel; the regularisation terms do not change. A run without `noise_cube` is byte-identical to before.
+
+- The wrapper writes `noise_cube.fits` (float32) into the region directory and names it in the namelist as
+  `filename_noise_cube`; the noise map is then not read. It is an alternative to `noise_map`, and is refused with
+  `spectral_kernel` (smoothing correlates the noise) and `regul = false` (that fit uses no noise). Not supported with
+  `filename_range` or `lym` (the Fortran stops with a message).
+- `holdout_mask` pixels get weight 0 in every channel.
+- `NaN` and `sigma <= 0` give weight 0 at the full-resolution level. At the coarse levels such a voxel still counts as
+  a child of noise 0 in the sum below, as a pixel of noise 0 does in the noise map. `+Inf` marks a voxel without
+  information at every level (and makes the coarse voxel that contains it weightless in that channel).
+- Coarse levels. Per channel, the rule of the noise map: `sigma_coarse = sqrt(sum sigma^2) / N_children` over the
+  spatial children of the padded grid. A cube that repeats one noise map gives that map's weights exactly. This rule
+  assumes independent pixels.
+- The level-0 fit of the mean spectrum is unweighted, with a noise map or a cube.
+- Memory: two data-sized float64 cubes (original and padded size) during the descent; the preflight counts them.
+- Tests: `test/rohsa_noise_cube.jl` (cost and gradient against finite differences, a constant cube against the map,
+  voxels without information, wrapper options) and the thread-count check. Synthetic science check:
+  `docs/validation/noise-cube-synthetic-2026-11-29.md`.
+
 Set `fits_extension = ".fits.fz"` to write ROHSA FITS products through the same
 path-based compression helper used by VGT outputs. This requires `fpack` on
 `PATH`; leave the default `.fits` for uncompressed products.

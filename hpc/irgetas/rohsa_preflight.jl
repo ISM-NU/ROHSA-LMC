@@ -30,7 +30,8 @@ function inspect_config(config_path::AbstractString)
     out_nx = cld(source_nx, stride)
     out_ny = cld(source_ny, stride)
     ns = parse.(Int, split(opts["n-gauss"], ','))
-    estimate = rohsa_memory_estimate(out_nx, out_ny, nv, maximum(ns), parse(Int, opts["m"]))
+    estimate = rohsa_memory_estimate(out_nx, out_ny, nv, maximum(ns), parse(Int, opts["m"]);
+                                    noise_cube=!isempty(get(opts, "noise-cube", "")))
     return (; opts, nx=out_nx, ny=out_ny, nv, estimate,
             partition=irgetas_partition(estimate.peak_gib))
 end

@@ -5,11 +5,11 @@ using Random
 # Contract of the vendored Fortran: every OpenMP sum has a fixed order (omp_block.h,
 # f_g_cube_fast), so the output does not depend on OMP_NUM_THREADS. Replicate runs
 # therefore have to come from perturbed inputs, and a thread-count change must not
-# change a result. n = 3 * 14 * 40^2 + 14 = 67214 is above the L-BFGS-B block length
+# change a result (with and without a noise cube). n = 3 * 14 * 40^2 + 14 = 67214 is above the L-BFGS-B block length
 # (65536), so the blocked sums are exercised too.
 include("rohsa_build.jl")
 
-@testset "ROHSA output does not depend on OMP_NUM_THREADS" begin
+@testset "ROHSA output does not depend on OMP_NUM_THREADS ($(noise_cube ? "noise cube" : "no noise input"))" for noise_cube in (false, true)
     bin = rohsa_fits_test_binary()
     if bin === nothing
         @test_skip "gfortran or make not available"
@@ -29,6 +29,17 @@ include("rohsa_build.jl")
             input = joinpath(dir, "cube.fits")
             FITS(input, "w") do f
                 write(f, cube)
+            end
+
+            # Noise that grows with brightness; the noise-cube data term has its own loops and weights.
+            sigma = joinpath(dir, "sigma.fits")
+            noise_line = if noise_cube
+                FITS(sigma, "w") do f
+                    write(f, 0.1f0 .* (1 .+ max.(cube, 0) ./ 20))
+                end
+                ",filename_noise_cube = '$sigma'"
+            else
+                ""
             end
 
             outputs = Vector{UInt8}[]
@@ -57,6 +68,7 @@ include("rohsa_build.jl")
                     ,maxiter = 30
                     ,m = 10
                     ,noise = .false.
+                    $noise_line
                     ,regul = .true.
                     ,descent = .true.
                     ,lstd = 1

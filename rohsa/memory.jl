@@ -9,7 +9,7 @@ function rohsa_padded_side(nx::Int, ny::Int)
     return 2 ^ ceil(Int, log2(side))
 end
 
-function rohsa_memory_estimate(nx::Int, ny::Int, nv::Int, n_gauss::Int, m::Int)
+function rohsa_memory_estimate(nx::Int, ny::Int, nv::Int, n_gauss::Int, m::Int; noise_cube::Bool=false)
     padded = rohsa_padded_side(nx, ny)
     original_pixels = nx * ny
     padded_pixels = padded * padded
@@ -35,8 +35,13 @@ function rohsa_memory_estimate(nx::Int, ny::Int, nv::Int, n_gauss::Int, m::Int)
     output_arrays = (4 + 8) * 3 * n_gauss * original_pixels
     small_maps = 8 * 20 * padded_pixels
 
+    # Noise cube (mod_rohsa): sigma at the original size and on the padded grid during the descent, then
+    # the weights of one level. At the last level the weights replace sigma in place, so two data-sized
+    # cubes (original and padded) are an upper bound of every stage.
+    noise_cubes = noise_cube ? 8 * nv * (original_pixels + padded_pixels) : 0
+
     lower_bound = data_original + data_padded + grid_params + bounds_and_beta +
-                  lbfgs_work + residual_cube + cost_params_deriv + output_arrays + small_maps
+                  lbfgs_work + residual_cube + cost_params_deriv + output_arrays + small_maps + noise_cubes
     peak = ceil(Int, lower_bound * 1.15)
     return (;
         nx,

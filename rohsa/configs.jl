@@ -26,6 +26,7 @@ const ROHSA_CONFIG_KEYS = Dict(
     "spectral_kernel" => "spectral-kernel",
     "clip_negative" => "clip-negative",
     "noise_map" => "noise-map",
+    "noise_cube" => "noise-cube",
     "holdout_mask" => "holdout-mask",
     "n_gauss" => "n-gauss",
     "lambda_amp" => "lambda-amp",
@@ -112,6 +113,12 @@ const OPTIONAL_ROHSA_OPTIONS = Dict(
     # (robust_channel_difference_noise). Pixels with NaN or <= 0 are written as 0, which ROHSA skips in the data
     # term at the full-resolution level (their parameters follow the smoothing term): used for held-out blocks.
     "noise-map" => "",
+    # Per-voxel noise for ROHSA (3D FITS, same shape as the crop, Julia x-y-v order): sigma(x, y, v) in the units of
+    # the cube. The data term weights every voxel by 1 / sigma^2 instead of one level per pixel (rohsa/README.md,
+    # "Noise cube"). Voxels with NaN or <= 0 are written as 0 (no weight at the full-resolution level), +Inf stays
+    # (no information at any level). Empty = the noise map or the cube's own estimate. Not combined with
+    # noise_map, spectral_kernel or regul = false.
+    "noise-cube" => "",
     # Held-out pixels (2D FITS, crop-sized, nonzero = held out): their noise is set to 0, so ROHSA fits them from
     # the smoothing term only (full-resolution level; coarse levels still average them in). Scoring the fit on
     # them measures how well a configuration predicts spectra it did not fit.
@@ -194,7 +201,8 @@ function check_regul_grad_adjoint(opts)
     return nothing
 end
 
-function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_path, n_gauss::Int, opts)
+function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_path, n_gauss::Int, opts;
+                                noise_cube_path::AbstractString="")
     check_regul_grad_adjoint(opts)
     open(path, "w") do io
         # Upstream ROHSA consumes a Fortran namelist. Numeric real values are
@@ -205,7 +213,12 @@ function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_pa
         # stale output would pass an isfile check.
         println(io, "    ,fileout = '!$(abspath(out_path))'")
         println(io, "    ,timeout = '$(abspath(timeout_path))'")
-        println(io, "    ,filename_noise = '$(abspath(rms_path))'")
+        # With a noise cube ROHSA does not read the noise map, so it is not named in the namelist.
+        if isempty(noise_cube_path)
+            println(io, "    ,filename_noise = '$(abspath(rms_path))'")
+        else
+            println(io, "    ,filename_noise_cube = '$(abspath(noise_cube_path))'")
+        end
         println(io, "    ,n_gauss = $n_gauss")
         println(io, "    ,lambda_amp = $(parse(Float64, opts["lambda-amp"]))d0")
         println(io, "    ,lambda_mu = $(parse(Float64, opts["lambda-mu"]))d0")

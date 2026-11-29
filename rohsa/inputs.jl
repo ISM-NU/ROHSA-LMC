@@ -333,6 +333,21 @@ function write_rms_map(rms_path::AbstractString, sigma::AbstractMatrix{<:Real})
     return rms_path
 end
 
+# The noise cube is a float32 FITS with the shape of the crop (NAXIS1 = x, NAXIS2 = y, NAXIS3 = v), as ROHSA-FITS
+# reads the data cube. NaN and values <= 0 become 0 (no weight at the full-resolution level); +Inf is kept (a voxel
+# without information at every level).
+function write_noise_cube(path::AbstractString, sigma::AbstractArray{<:Real,3})
+    VGT.write_fits(path, Float32[v > 0 ? Float32(v) : 0.0f0 for v in sigma])
+    return path
+end
+
+function read_noise_cube(path::AbstractString, region, nv::Int)
+    s = VGT.read_fits_image(path)
+    ndims(s) == 3 && size(s) == (region.nx, region.ny, nv) ||
+        throw(ArgumentError("noise_cube $path is $(size(s)), the crop is $((region.nx, region.ny, nv))"))
+    return s
+end
+
 function read_noise_map(path::AbstractString, region)
     m = Float64.(VGT.read_fits_image(path))
     size(m) == (region.nx, region.ny) ||
@@ -352,7 +367,15 @@ function write_region_products(input::AbstractString, header, region::InputRegio
                                spectral_kernel::AbstractString="none",
                                clip_negative::Bool=true,
                                noise_map::AbstractString="",
+                               noise_cube::AbstractString="",
+                               regul::Bool=true,
                                holdout_mask::AbstractString="")
+    if !isempty(noise_cube)
+        isempty(noise_map) || throw(ArgumentError("noise_cube and noise_map are alternatives: set one"))
+        spectral_kernel == "none" ||
+            throw(ArgumentError("noise_cube is not supported with a spectral_kernel (smoothing correlates the noise)"))
+        regul || throw(ArgumentError("noise_cube needs regul = true: the data term of a fit without regularisation uses no noise"))
+    end
     mkpath(region_dir)
     kernel = spectral_kernel_weights(spectral_kernel)
     kernel_sigma_chan = spectral_kernel_sigma(kernel)
@@ -401,5 +424,11 @@ function write_region_products(input::AbstractString, header, region::InputRegio
         isempty(holdout_mask) || (m[read_noise_map(holdout_mask, region) .!= 0] .= 0.0)
         write_rms_map(rms_path, m)
     end
-    return (; fits_path, rohsa_input_path, rms_path, sigma, header=region_header, cube, kernel_sigma_chan)
+    noise_cube_path = ""
+    if !isempty(noise_cube)
+        s = read_noise_cube(noise_cube, region, Int(region_header["NAXIS3"]))
+        isempty(holdout_mask) || (s[read_noise_map(holdout_mask, region) .!= 0, :] .= 0)
+        noise_cube_path = write_noise_cube(joinpath(region_dir, "noise_cube.fits"), s)
+    end
+    return (; fits_path, rohsa_input_path, rms_path, noise_cube_path, sigma, header=region_header, cube, kernel_sigma_chan)
 end
