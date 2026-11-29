@@ -8,7 +8,7 @@ module mod_array
 
   public :: convolution_2D_mirror, convolution_2D_mirror_adjoint, ravel_2D, ravel_3D, unravel_3D, mean, std, &
        std_2D, mean_2D, max_2D, ravel_3D_abs, unravel_3D_abs, maxiter_last, checkpoint_at, checkpoint_prefix, &
-       ckpt_level_active, filename_range, use_range, range_lo, range_hi
+       ckpt_level_active, filename_range, use_range, range_lo, range_hi, filename_noise_cube, use_noise_cube, noise_w
 
   !! Budget study switches (local patch, all off by default: a run that sets none of them is unchanged).
   !! maxiter_last > 0: evaluation limit of the full-resolution level only; the coarser levels keep maxiter.
@@ -31,6 +31,17 @@ module mod_array
   character(len=512), save :: filename_range = ''
   logical, save :: use_range = .false.
   integer, save, dimension(:,:), allocatable :: range_lo, range_hi
+
+  !! Noise cube (local patch, opt-in; a run without filename_noise_cube is unchanged).
+  !! Instead of one noise level per pixel (std_map), every voxel has its own sigma(v,y,x). The data term is
+  !! 0.5 * sum(residual**2 * noise_w) with noise_w = 1 / sigma**2, and the gradient uses the same weights; the
+  !! regularisation terms do not change. A voxel whose sigma is NaN or <= 0 gets weight 0 at the full-resolution
+  !! level (the cube version of a pixel with noise 0; at coarse levels it still counts as a child of noise 0, as
+  !! in the noise map); sigma = +Inf is a voxel without information at every level. noise_w holds the weights of the level being fitted (dim_v, dim_y, dim_x
+  !! as the cube of that level); mod_rohsa sets it before each update. With a noise cube std_map is not used.
+  character(len=512), save :: filename_noise_cube = ''
+  logical, save :: use_noise_cube = .false.
+  real(xp), save, dimension(:,:,:), allocatable :: noise_w
 
   
 contains

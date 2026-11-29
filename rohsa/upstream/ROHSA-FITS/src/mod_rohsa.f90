@@ -81,6 +81,8 @@ contains
     real(xp), dimension(:,:,:), allocatable :: fit_params      !! parameters to optimize with cube mean at each iteration
     real(xp), dimension(:,:), allocatable :: std_cube          !! standard deviation map fo the cube computed by ROHSA with lb and ub
     real(xp), dimension(:,:), allocatable :: std_map           !! standard deviation map fo the cube computed by ROHSA with lb and ub
+    real(xp), dimension(:,:,:), allocatable :: noise_sigma     !! noise cube sigma(v,y,x) given by the user (opt-in, mod_array)
+    real(xp), dimension(:,:,:), allocatable :: noise_pad       !! the noise cube on the padded grid (hierarchical descent only)
     real(xp), dimension(:), allocatable :: b_params            !! unknow average sigma
     real(xp), dimension(:), allocatable :: mean_spect          !! mean spectrum of the observation
     real(xp), dimension(:), allocatable :: guess_spect         !! params obtain fi the optimization of the std spectrum of the observation
@@ -188,6 +190,17 @@ contains
             count(lo_full <= hi_full .and. (lo_full > 1 .or. hi_full < dim_data(1)))
     end if
     
+    ! Noise cube (opt-in, mod_array): sigma(v,y,x) of every voxel replaces the noise map. It is read here and
+    ! turned into weights level by level; nothing below changes without it.
+    if (len_trim(filename_noise_cube) > 0) then
+       if (use_range) stop "noise cube: not supported with filename_range"
+       if (lym .eqv. .true.) stop "noise cube: not supported with lym"
+       call read_noise_cube(filename_noise_cube, noise_sigma, dim_data)
+       use_noise_cube = .true.
+       print*, "filename_noise_cube = '", trim(filename_noise_cube), "'"
+       print*, "noise cube voxels without weight = ", count(.not. (noise_sigma > 0._xp))
+    end if
+
     write(*,*) "nside = ", nside
 
     allocate(b_params(n_gauss))
@@ -229,6 +242,13 @@ contains
        cube = 0._xp
        std_cube = 0._xp
        call reshape_up(data, cube, dim_data, dim_cube)
+
+       if (use_noise_cube) then
+          ! Same padding as the data; padded voxels have sigma 0, i.e. no weight
+          allocate(noise_pad(dim_cube(1), dim_cube(2), dim_cube(3)))
+          noise_pad = 0._xp
+          call reshape_up(noise_sigma, noise_pad, dim_data, dim_cube)
+       end if
 
        if (use_range) then
           ! Same padding as reshape_up; padded pixels have no data.
@@ -317,7 +337,11 @@ contains
                 if (n > 0 .and. n < nside) then
                    allocate(std_map(power, power))
 
-                   if ((noise .eqv. .true.) .and. use_range) then
+                   if (use_noise_cube) then
+                      std_map = 1._xp ! not used with a noise cube
+                      allocate(noise_w(dim_cube(1), power, power))
+                      call noise_weights_coarse(power, noise_pad, noise_w)
+                   else if ((noise .eqv. .true.) .and. use_range) then
                       call reshape_noise_up(std_data, std_cube, dim_data, dim_cube)
                       call noise_map_live(power, std_cube, lo_cube, hi_cube, std_map)
                    else if (noise .eqv. .true.) then
@@ -335,6 +359,7 @@ contains
                         lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, lb_sig, ub_sig, maxiter, &
                         m, kernel, iprint, std_map, lym, c_lym, norm_var)
                    uctime = wall_seconds()
+                   if (use_noise_cube) deallocate(noise_w)
                    print*, "Time level = ", uctime-lctime, "seconds."
                    print*, "Total time since started = ", (uctime - start), "seconds."
                    ! print*, "Estimated total time", ((lctime - start) / 3600) + (((uctime-lctime) / 3600) * 4**(nside-n)), "hours."
@@ -420,10 +445,14 @@ contains
     print*, " "
     print*, "Start updating last level."
     print*, " "
-    
+
+    if (allocated(noise_pad)) deallocate(noise_pad)
     allocate(std_map(dim_data(2), dim_data(3)))
     
-    if (noise .eqv. .true.) then
+    if (use_noise_cube) then
+       std_map = 1._xp ! not used with a noise cube
+       call noise_weights_full(noise_sigma, noise_w)
+    else if (noise .eqv. .true.) then
        std_map = std_data
     else   
        call set_stdmap(std_map, data, lstd, ustd)
@@ -445,6 +474,7 @@ contains
             lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, lb_sig, ub_sig, &
             merge(maxiter_last, maxiter, maxiter_last > 0), m, kernel, iprint, std_map, lym, c_lym, norm_var)
        ckpt_level_active = .false.
+       if (use_noise_cube) deallocate(noise_w)
        uctime = wall_seconds()
        print*, "Time = ", uctime-lctime, "seconds."
        

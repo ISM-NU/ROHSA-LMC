@@ -8,7 +8,7 @@ module mod_fits
   
   private
   
-  public :: read_fits2D, read_fits, readp_fits, writefits2D, writefits3D, roll_fits, unroll_fits, roll_fits2D
+  public :: read_fits2D, read_fits, readp_fits, writefits2D, writefits3D, roll_fits, unroll_fits, roll_fits2D, read_noise_cube
 
 contains
 
@@ -253,5 +253,30 @@ contains
     end do
     
   end subroutine roll_fits2D
+
+
+  subroutine read_noise_cube(filename, sigma, dim_data)
+    !! Read a noise cube: a float32 FITS with the shape of the data cube (same file layout as the data), rolled to
+    !! (v,y,x) like the data. Voxels whose sigma is NaN or <= 0 are set to 0 (no weight at the full-resolution level).
+    implicit none
+
+    character(len=512), intent(in) :: filename
+    real(xp), intent(inout), dimension(:,:,:), allocatable :: sigma
+    integer, intent(in), dimension(3) :: dim_data !! shape of the data cube (v,y,x)
+
+    real(kind=4), allocatable, dimension(:,:,:) :: array
+
+    call read_fits(filename, array)
+    if (size(array,1) /= dim_data(3) .or. size(array,2) /= dim_data(2) .or. size(array,3) /= dim_data(1)) then
+       print*, "noise cube: shape (x,y,v) = ", shape(array), " but the data cube is ", dim_data(3), dim_data(2), dim_data(1)
+       stop "noise cube: wrong shape"
+    end if
+    call roll_fits(array, sigma)
+    deallocate(array)
+    ! NaN and sigma <= 0 become 0. +Inf stays: it is a voxel without information, weight 0 at every level.
+    where (.not. (sigma > 0._xp))
+       sigma = 0._xp
+    end where
+  end subroutine read_noise_cube
 
 end module mod_fits

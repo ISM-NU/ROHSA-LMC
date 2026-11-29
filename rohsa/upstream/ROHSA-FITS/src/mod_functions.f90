@@ -12,7 +12,7 @@ module mod_functions
   
   public :: mean_array, mean_map, dim2nside, dim_data2dim_cube, reshape_up, reshape_down, go_up_level, init_spectrum, &
        upgrade, update, set_stdmap, std_spectrum, mean_spectrum, max_spectrum, init_grid_params, reshape_noise_up, &
-       sum_map_square, mean_array_live, noise_map_live
+       sum_map_square, mean_array_live, noise_map_live, noise_weights_coarse, noise_weights_full
 
 contains
     
@@ -282,6 +282,64 @@ contains
        enddo
     enddo
   end subroutine noise_map_live
+
+
+  subroutine noise_weights_coarse(nside, sigma, w)
+    !! Weights of the data term at a coarse level for a noise cube. For each channel the same rule as the coarse
+    !! noise map (sum_map_square, then sqrt(sum sigma^2) / N_children in mod_rohsa): the noise of the average of the
+    !! N_children = (size / nside)^2 spatial children, here per channel; w = 1 / sigma_coarse^2, 0 where
+    !! sigma_coarse is not > 0. A noise cube that does not depend on the channel gives the weights of the
+    !! noise map it repeats.
+    implicit none
+
+    integer, intent(in) :: nside !! coarse pixels per axis
+    real(xp), intent(in), dimension(:,:,:), allocatable :: sigma !! full-resolution noise cube (padded, v,y,x)
+    real(xp), intent(inout), dimension(:,:,:), allocatable :: w !! weights of the level (v,nside,nside)
+
+    integer :: i, j, k, l, n, y, x
+    real(xp), dimension(:), allocatable :: acc
+
+    allocate(acc(size(sigma, dim=1)))
+    n = size(sigma, dim=2) / nside
+
+    do i=1,nside
+       do j=1,nside
+          acc = 0._xp
+          do k=1,n
+             do l=1,n
+                y = k+((i-1)*n)
+                x = l+((j-1)*n)
+                acc = acc + sigma(:,y,x)**2._xp
+             enddo
+          enddo
+          acc = sqrt(acc) / real(n*n,xp)
+          where (acc > 0._xp)
+             w(:,i,j) = 1._xp / (acc * acc)
+          elsewhere
+             w(:,i,j) = 0._xp
+          end where
+       enddo
+    enddo
+
+    deallocate(acc)
+  end subroutine noise_weights_coarse
+
+
+  subroutine noise_weights_full(sigma, w)
+    !! Weights 1 / sigma^2 of the full-resolution level (0 where sigma is not > 0). Done in place and handed over
+    !! to w, so no second data-sized cube exists; sigma is not allocated afterwards.
+    implicit none
+
+    real(xp), intent(inout), dimension(:,:,:), allocatable :: sigma
+    real(xp), intent(inout), dimension(:,:,:), allocatable :: w
+
+    where (sigma > 0._xp)
+       sigma = 1._xp / (sigma * sigma)
+    elsewhere
+       sigma = 0._xp
+    end where
+    call move_alloc(sigma, w)
+  end subroutine noise_weights_full
 
 
   subroutine go_up_level(cube_params)

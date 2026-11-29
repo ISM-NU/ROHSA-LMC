@@ -7,6 +7,7 @@ program ROHSA
   use mod_inout
   use mod_rohsa
   use mod_fits
+  use mod_array, only: filename_noise_cube
   
   implicit none
 
@@ -143,7 +144,8 @@ program ROHSA
      call read_output(fileinit, data_init, n_gauss, shape(data))
   end if
 
-  if (noise .eqv. .true.) then
+  ! With a noise cube (filename_noise_cube, read in main_rohsa) the noise map is not used
+  if ((noise .eqv. .true.) .and. len_trim(filename_noise_cube) == 0) then
      if (filename_noise == " ") then
         print*, "--> noise = .true. (no input rms map)"
      end if

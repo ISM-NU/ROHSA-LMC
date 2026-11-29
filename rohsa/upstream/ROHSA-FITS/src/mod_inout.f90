@@ -3,7 +3,7 @@ module mod_inout
   !! This module read the input user parameters (parameters.txt file / data / noise if true)
   use mod_constants
   use mod_convert
-  use mod_array, only: maxiter_last, checkpoint_at, checkpoint_prefix, filename_range
+  use mod_array, only: maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, filename_noise_cube
   
   implicit none
   
@@ -52,7 +52,7 @@ contains
          lambda_mu, lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, amp_fact_init, &
          sig_init, lb_sig_init, ub_sig_init, lb_sig, ub_sig, init_option, maxiter_init, maxiter, m, noise, regul, &
          descent, lstd, ustd, iprint, iprint_init, save_grid, lym, init_grid, fileinit, init_spec, norm_var, &
-         maxiter_last, checkpoint_at, checkpoint_prefix, filename_range
+         maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, filename_noise_cube
     
     open(unit=11, file=filename_parameters, status="old", iostat=ios)
     if (ios /= 0) stop "opening file error"

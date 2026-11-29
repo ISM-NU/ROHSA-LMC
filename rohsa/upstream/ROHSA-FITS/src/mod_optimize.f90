@@ -75,6 +75,18 @@ contains
   end function  myfunc_spec
 
   
+  !! Weighted version of myfunc_spec for a noise cube: 0.5 * sum(w * residual**2), w = 1 / sigma(v)**2 of this
+  !! pixel's spectrum (0 where a voxel carries no weight). Only used with a noise cube (mod_array use_noise_cube).
+  pure function myfunc_spec_weighted(residual, w)
+    implicit none
+
+    real(xp), intent(in), dimension(:) :: residual, w
+    real(xp) :: myfunc_spec_weighted
+
+    myfunc_spec_weighted = 0.5_xp * sum(w * residual * residual)
+  end function myfunc_spec_weighted
+
+
   ! Griadient of the objective function to minimize for a spectrum
   subroutine mygrad_spec(n_gauss, gradient, residual, params, dim_v)
     implicit none
@@ -160,6 +172,31 @@ contains
        d_sig = d_sig + (a * ( real(k,xp) - mu )**2._xp / (sig**3._xp) * ee) * rr
     end do
   end subroutine data_gradient
+
+
+  !! data_gradient for a noise cube: the weighted residual is residual(k) * w(k) with w = 1 / sigma(k)**2 of this
+  !! pixel, instead of residual(k) / std**2 with one std for the whole spectrum. A separate routine so that the
+  !! scalar-noise path keeps its rounding.
+  subroutine data_gradient_w(k0, k1, a, mu, sig, residual, w, dim_v, d_a, d_mu, d_sig)
+    implicit none
+
+    integer, intent(in) :: k0, k1, dim_v
+    real(xp), intent(in) :: a, mu, sig
+    real(xp), intent(in) :: residual(dim_v), w(dim_v)
+    real(xp), intent(inout) :: d_a, d_mu, d_sig
+
+    integer :: k
+    real(xp) :: ee, rr
+
+!GCC$ novector
+    do k=k0, k1
+       ee = exp( ( -(real(k,xp) - mu)**2._xp) / (2._xp * sig**2._xp))
+       rr = residual(k) * w(k)
+       d_a = d_a + ee * rr
+       d_mu = d_mu + (a * ( real(k,xp) - mu ) / (sig**2._xp) * ee) * rr
+       d_sig = d_sig + (a * ( real(k,xp) - mu )**2._xp / (sig**3._xp) * ee) * rr
+    end do
+  end subroutine data_gradient_w
 
 
   !! Live channel range of pixel (i,j) (mod_array use_range): the channels kf..kl whose residual carries weight.
@@ -264,7 +301,10 @@ contains
              call mask_residual(residual_1D, dim_v, kf, kl)
           end if
           residual(:,i,j) = residual_1D
-          if (std_map(i,j) > 0._xp) then
+          if (use_noise_cube) then
+             ! Noise cube: every voxel has its own weight 1 / sigma**2 (0 = no weight), std_map is not used
+             fpix(i,j) = myfunc_spec_weighted(residual_1D, noise_w(:,i,j))
+          else if (std_map(i,j) > 0._xp) then
              fpix(i,j) = myfunc_spec(residual_1D)/std_map(i,j)**2._xp
           end if
        end do
@@ -274,7 +314,7 @@ contains
     !$omp end parallel
     do j=1, dim_x
        do i=1, dim_y
-          if (std_map(i,j) > 0._xp) then
+          if (use_noise_cube .or. std_map(i,j) > 0._xp) then
              f = f + fpix(i,j)
           end if
        end do
@@ -312,7 +352,11 @@ contains
        !$omp parallel do private(j, kf, kl) schedule(static)
        do l=1, dim_x
           do j=1, dim_y
-             if (std_map(j,l) > 0._xp) then
+             if (use_noise_cube) then
+                call data_gradient_w(1, dim_v, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
+                     params(3+(3*(i-1)),j,l), residual(:,j,l), noise_w(:,j,l), dim_v, deriv(1+(3*(i-1)),j,l), &
+                     deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
+             else if (std_map(j,l) > 0._xp) then
                 ! All channels of the live range (1..dim_v without a range file)
                 call pixel_range(j, l, dim_v, kf, kl)
                 call data_gradient(kf, kl, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
@@ -419,7 +463,10 @@ contains
              call mask_residual(residual_1D, dim_v, kf, kl)
           end if
           residual(:,i,j) = residual_1D
-          if (std_map(i,j) > 0._xp) then
+          if (use_noise_cube) then
+             ! Noise cube: every voxel has its own weight 1 / sigma**2 (0 = no weight), std_map is not used
+             fpix(i,j) = myfunc_spec_weighted(residual_1D, noise_w(:,i,j))
+          else if (std_map(i,j) > 0._xp) then
              fpix(i,j) = myfunc_spec(residual_1D)/std_map(i,j)**2._xp
           end if
        end do
@@ -429,7 +476,7 @@ contains
     !$omp end parallel
     do j=1, dim_x
        do i=1, dim_y
-          if (std_map(i,j) > 0._xp) then
+          if (use_noise_cube .or. std_map(i,j) > 0._xp) then
              f = f + fpix(i,j)
           end if
        end do
@@ -469,7 +516,7 @@ contains
        !$omp parallel do private(j, delta, start, finish, kf, kl) schedule(static)
        do l=1, dim_x
           do j=1, dim_y
-             if (std_map(j,l) > 0._xp) then
+             if (use_noise_cube .or. std_map(j,l) > 0._xp) then
                 delta = 5._xp * params(3+(3*(i-1)),j,l)
                 start = int(params(2+(3*(i-1)),j,l) - delta)
                 finish = int(params(2+(3*(i-1)),j,l) + delta)
@@ -483,9 +530,15 @@ contains
                 call pixel_range(j, l, dim_v, kf, kl)
                 start = max(start, kf)
                 finish = min(finish, kl)
-                call data_gradient(start, finish, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
-                     params(3+(3*(i-1)),j,l), residual(:,j,l), dim_v, std_map(j,l), deriv(1+(3*(i-1)),j,l), &
-                     deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
+                if (use_noise_cube) then
+                   call data_gradient_w(start, finish, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
+                        params(3+(3*(i-1)),j,l), residual(:,j,l), noise_w(:,j,l), dim_v, deriv(1+(3*(i-1)),j,l), &
+                        deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
+                else
+                   call data_gradient(start, finish, params(1+(3*(i-1)),j,l), params(2+(3*(i-1)),j,l), &
+                        params(3+(3*(i-1)),j,l), residual(:,j,l), dim_v, std_map(j,l), deriv(1+(3*(i-1)),j,l), &
+                        deriv(2+(3*(i-1)),j,l), deriv(3+(3*(i-1)),j,l))
+                end if
              end if
              
              deriv(1+(3*(i-1)),j,l) = deriv(1+(3*(i-1)),j,l) + (lambda_amp * conv_conv_amp(j,l))
@@ -539,6 +592,8 @@ contains
     real(xp), dimension(:,:,:), allocatable :: deriv
     real(xp), dimension(:), allocatable :: model
     real(xp) :: gauss
+
+    if (use_noise_cube) stop "f_g_cube_fast_nopow: a noise cube is not supported"
 
     allocate(deriv(3*n_gauss, dim_y, dim_x))
     allocate(residual(dim_v, dim_y, dim_x))
