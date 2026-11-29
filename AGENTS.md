@@ -19,7 +19,7 @@ Use Julia where performance needs it. Simple scripts can be Python.
 ## Science rules
 
 - ROHSA defaults (`lambda` terms, `n_gauss`, bounds, noise handling, iteration limits, smoothing) are science settings. A change needs a stated reason and a validation, and goes through the docs.
-- Do not change what a product means (amplitude, width, centre, layer split) without a documented decision. Experiment repos pin this repo and compare runs across versions.
+- Do not change what a product means (amplitude, width, centre, layer split) without a documented decision. Experiment repos use this repo from a sibling checkout and compare runs across versions; each job records the commit.
 - Keep parity checks. The output must not depend on the number of threads (`test/rohsa_threads.jl`). A change that alters rounding must pass the ensemble test in "Equivalence of results" of `docs/validation/rohsa-deterministic-openmp-2026-11-13.md`. The 2026-10-17 note is the first single-run check, kept as history.
 - `rohsa/upstream/ROHSA` is the upstream base (ab4f299) plus the series in `docs/upstream-prs/rohsa/patches`. If you change the vendored Fortran, add a patch at the end of the series and update the text in `docs/upstream-prs/rohsa`. `scripts/check_rohsa_patches.sh` fails on any difference and runs in CI.
 - Do not treat a smoother or prettier decomposition as a better one.
