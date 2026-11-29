@@ -73,15 +73,4 @@ unchanged (`exp()` skipped where it is exactly zero, 0007; breakpoint list and
 step bound of L-BFGS-B in parallel, 0009) were added the same evening; they are
 in the patches but not yet on the PR branches.
 
-## Submitting (after approval)
-
-1. Fork `antoinemarchal/ROHSA` on GitHub (account of the person submitting).
-2. `git am` the patches of each PR (Patches column) onto `master` in a clone of
-   the fork, one branch per PR (or push the branches from our prepared clone).
-3. Open #1, #2, #3, #6 against `master`. Open #4 after #2 and #3, and #5 after
-   #4, each with a "depends on" line (GitHub cannot base a PR on another fork's
-   PR branch).
-4. Upstream has been quiet since 2021, so also e-mail the author (address in
-   the upstream README) with the PR links and a two-line summary.
-
 PR texts: `01-…md` to `06-…md` (title = first heading).

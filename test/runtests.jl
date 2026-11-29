@@ -15,4 +15,5 @@ using Test
     include("rohsa_hpc.jl")
     include("rohsa_patches.jl")
     include("script_smoke.jl")
+    include("docs_index.jl")
 end

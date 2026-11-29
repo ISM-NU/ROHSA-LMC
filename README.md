@@ -26,6 +26,8 @@ checkout of ISM-NU/VGT.jl at `../VGT.jl` (the workspace `setup.sh` clones it).
 `Manifest.toml` points there by path, so ROHSA-LMC uses whatever commit that
 checkout is on. Runs record the commit (see `hpc/irgetas/README.md`).
 
+The tag `pre-rohsa-fits` (d45799c) is the last commit that vendors VGT.jl as `deps/VGT` (at 44e7f70). `git clone --recursive -b pre-rohsa-fits` reproduces the fits recorded before that submodule was dropped. Later fits record the commit they ran in their job provenance.
+
 The Fortran binary is built on first use by the runner (needs `gfortran`). On
 Irgetas, `rohsa.slurm` rebuilds it when a source is newer.
 
