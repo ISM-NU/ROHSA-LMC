@@ -21,7 +21,7 @@ parameter file.
 | Per-pixel integrated model | median rel. diff 0.26%, p99 1.9% |
 | Per-pixel model centroid | median 0.045 km/s, p99 0.24 km/s |
 | Total model emission | +0.16% |
-| Column share sigma <2 / 2-6.4 / >6.4 km/s | 0.02/23.0/76.9% vs 0.02/23.3/76.7% |
+| Column share by line width (sigma <2 / 2-6.4 / >6.4 km/s), patched minus original | 0.0 / +0.3 / -0.2 percentage points |
 
 Results are not bitwise identical: the OpenMP reduction changes the summation
 order of the objective, and L-BFGS-B then follows a slightly different path.
