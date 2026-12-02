@@ -15,7 +15,7 @@ submit jobs. VGT runs on the layer cubes use the VGT repo's own Slurm script
 
 Every script reads the repository root from `ROHSA_REPO` (set by
 `submit_rohsa.sh`; pass it with `--export` for the others). Run configs for
-experiments live in LMC-cold-gas; method examples are in `configs/rohsa/`.
+experiments live in LMC-field; method examples are in `configs/rohsa/`.
 
 ## Access
 
@@ -133,12 +133,12 @@ the survey de-rotate to zero there.
 
 ## Experiment repos that guard on a build
 
-LMC-cold-gas `hpc/irgetas/submit_dirinj.sh` (`fits` phase) and
+LMC-field `hpc/irgetas/submit_dirinj.sh` (`fits` phase) and
 `submit_r1125_wts.sh` (`build_ok`) refuse to submit unless three md5 sums match:
 the binary `rohsa/upstream/ROHSA/src/ROHSA`, `rohsa/inputs.jl` and
 `rohsa/configs.jl`. They read `$ROHSA_REPO`, default `~/rohsa-weights`. That is
 a separate checkout (`r1125-weights`, commit 2579fa5), not the sibling
-`~/ROHSA-LMC` that LMC-cold-gas uses by default, so updating that checkout does
+`~/ROHSA-LMC` that LMC-field uses by default, so updating that checkout does
 not trip them. Moving the checkout to any commit that changes one of the files
 does, including the tip of `r1125-weights`.
 

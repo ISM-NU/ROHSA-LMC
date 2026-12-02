@@ -7,7 +7,7 @@ Julia package, `RohsaLMC`. The package prepares inputs, runs ROHSA, derives
 FITS products from its fitted parameters, builds velocity-layer cubes and
 de-rotates cubes by the disk velocity. It does not reimplement the optimizer.
 Experiments that use it (scans, nulls, injections, cold-gas maps) live in
-the group's LMC-cold-gas repository, which stays private until publication.
+the group's LMC-field repository, which stays private until publication.
 
 ## Setup
 
@@ -54,7 +54,7 @@ ROHSA workflow details: `rohsa/README.md`.
 - `src/` - package `RohsaLMC`: `rohsa.jl` (parameters, noise maps, products), `rohsa_layers.jl` (layer cubes), `derotate.jl`.
 - `rohsa/` - runner, config loading, memory preflight, report writers, CLIs in `rohsa/cli/`.
 - `rohsa/upstream/ROHSA/` - vendored Fortran source with OpenMP patches.
-- `configs/rohsa/` - method example configs. Experiment configs live in LMC-cold-gas.
+- `configs/rohsa/` - method example configs. Experiment configs live in LMC-field.
 - `hpc/irgetas/` - Slurm scripts and runbook.
 - `scripts/` - stand-alone evaluation scripts (`scripts/README.md`).
 - `test/` - tests.
@@ -63,9 +63,9 @@ ROHSA workflow details: `rohsa/README.md`.
 ## Related repos
 
 - [VGT.jl](https://github.com/ISM-NU/VGT.jl) - the VGT method (`VGT` package). Used from the sibling checkout `../VGT.jl`.
-- LMC-foreground (private until publication) - Milky Way foreground, Planck and starlight comparisons. Experiments.
-- LMC-cold-gas (private until publication) - ROHSA runs and cold H I work. Uses this repo from `../ROHSA-LMC`.
-- [LMC-shells](https://github.com/ISM-NU/LMC-shells) - optical supergiant-shell research. Experiments.
+- LMC-field (private until publication) - the LMC experiments: Milky Way foreground, Planck and starlight
+  comparisons, ROHSA runs and cold H I work, optical supergiant shells. Uses this repo from `../ROHSA-LMC`.
+  It replaced LMC-foreground, LMC-cold-gas and LMC-shells on 2026-12-02.
 
 ## License
 

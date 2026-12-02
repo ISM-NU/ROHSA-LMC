@@ -9,7 +9,7 @@ Read `README.md` first, then `rohsa/README.md`.
 ## Scope
 
 - Belongs here: code that prepares, runs or post-processes a ROHSA decomposition, and its tests, validation notes and cluster scripts.
-- Does not belong here: experiments (scans, null and injection tests, cold-gas maps, figures, comparisons with stars or Planck). They go to `LMC-cold-gas` (ROHSA experiments) or `LMC-foreground` (foreground work).
+- Does not belong here: experiments (scans, null and injection tests, cold-gas maps, figures, comparisons with stars or Planck). They go to `LMC-field`.
 - VGT itself is not changed here. It comes from the sibling checkout `../VGT.jl` (ISM-NU/VGT.jl); change it there, not here.
 
 ## Language
