@@ -41,3 +41,5 @@ Use Julia where performance needs it. Simple scripts can be Python.
 ## VGT dependency
 
 VGT comes from the sibling checkout `../VGT.jl` (`Manifest.toml` has `path = "../VGT.jl"`). There is no pin: a change pushed to VGT.jl main is used here on the next run. Run this repo's tests after pulling VGT.jl.
+
+VGT.jl is private, so CI runs only the tests that do not load it (`ROHSA_LMC_NO_VGT=1`, list in `test/runtests.jl`). A new test that needs VGT or RohsaLMC must be marked in that list; run the whole suite locally.

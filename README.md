@@ -15,7 +15,7 @@ Group members usually work from the LMC workspace (the private ISM-NU/LMC-worksp
 
 ```bash
 git clone https://github.com/ISM-NU/ROHSA-LMC.git
-git clone https://github.com/ISM-NU/VGT.jl.git    # next to it: the Julia environment loads ../VGT.jl
+git clone git@github.com:ISM-NU/VGT.jl.git        # private, needs access; next to it: the Julia environment loads ../VGT.jl
 cd ROHSA-LMC
 ln -s ../lmc-data data          # shared data folder next to the repo, ignored by git
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
@@ -23,6 +23,7 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 
 The Julia package `VGT` (FITS I/O, noise estimates, VGT) comes from a sibling
 checkout of ISM-NU/VGT.jl at `../VGT.jl` (the workspace `setup.sh` clones it).
+VGT.jl is private for now, so everything here that loads `RohsaLMC` or `VGT`, and most of the tests, need access to ISM-NU/VGT.jl (on request). CI has no access and runs only the tests that do not need it: `ROHSA_LMC_NO_VGT=1 julia test/runtests.jl` runs those and warns about each skipped file.
 `Manifest.toml` points there by path, so ROHSA-LMC uses whatever commit that
 checkout is on. Runs record the commit (see `hpc/irgetas/README.md`).
 
@@ -62,7 +63,7 @@ ROHSA workflow details: `rohsa/README.md`.
 
 ## Related repos
 
-- [VGT.jl](https://github.com/ISM-NU/VGT.jl) - the VGT method (`VGT` package). Used from the sibling checkout `../VGT.jl`.
+- VGT.jl (ISM-NU/VGT.jl, private for now) - the VGT method (`VGT` package). Used from the sibling checkout `../VGT.jl`.
 - LMC-field (private until publication) - the LMC experiments: Milky Way foreground, Planck and starlight
   comparisons, ROHSA runs and cold H I work, optical supergiant shells. Uses this repo from `../ROHSA-LMC`.
   It replaced LMC-foreground, LMC-cold-gas and LMC-shells on 2026-12-02.
