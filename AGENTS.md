@@ -22,6 +22,7 @@ Use Julia where performance needs it. Simple scripts can be Python.
 - Do not change what a product means (amplitude, width, centre, layer split) without a documented decision. Experiment repos use this repo from a sibling checkout and compare runs across versions; each job records the commit.
 - Keep parity checks. The output must not depend on the number of threads (`test/rohsa_threads.jl`). A change that alters rounding must pass the ensemble test in "Equivalence of results" of `docs/validation/rohsa-deterministic-openmp-2026-11-13.md`. The 2026-10-17 note is the first single-run check, kept as history.
 - `rohsa/upstream/ROHSA` is the upstream base (ab4f299) plus the series in `docs/upstream-prs/rohsa/patches`. If you change the vendored Fortran, add a patch at the end of the series and update the text in `docs/upstream-prs/rohsa`. `scripts/check_rohsa_patches.sh` fails on any difference and runs in CI.
+- New ROHSA fixes, features and upstream pull requests go to ROHSA-FITS (antoinemarchal/ROHSA-FITS), not to the old antoinemarchal/ROHSA that `rohsa/upstream` vendors. Moving this repo onto ROHSA-FITS is a separate decision.
 - Do not treat a smoother or prettier decomposition as a better one.
 
 ## Data and Slurm
