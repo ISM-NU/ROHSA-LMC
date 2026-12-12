@@ -30,7 +30,7 @@ using CairoMakie
 
 const NARROW_CUTS = (2.03, 3.0)          # km/s: the project's cut (Doppler temperature 500 K) and the wider one
 const USED_SHARE = 0.01                  # a Gaussian "holds column" above this share of the model column
-const NOISE_SMOOTH_PX = 8.0              # Gaussian sigma of the noise-map smoothing (as the MW reference-tile record)
+const NOISE_SMOOTH_PX = 8.0              # Gaussian sigma of the noise-map smoothing (a fixed choice, not tuned)
 
 function parse_opts(args)
     o = Dict("--jobs" => "", "--figures" => "0")
@@ -68,13 +68,7 @@ function sigma_e_map(cube, vel, spec)
     kind, val = split(spec, ":"; limit=2)
     kind == "sigma" && return parse(Float64, val), Int[]
     kind == "linefree" || throw(ArgumentError("noise must be linefree:... or sigma:..., not $spec"))
-    chans = Int[]
-    for w in split(val, ",")
-        a, b = parse.(Float64, split(w, ":"))
-        # Windows quote channel centres to 0.1 km/s, so a centre within 0.05 km/s of an edge belongs to the window.
-        append!(chans, [k for k in eachindex(vel) if min(a, b) - 0.05 <= vel[k] <= max(a, b) + 0.05])
-    end
-    chans = sort(unique(chans))
+    chans = window_channels(vel, [Tuple(parse.(Float64, split(w, ":"))) for w in split(val, ",")])
     length(chans) >= 2 || throw(ArgumentError("fewer than two line-free channels in $spec"))
     return sqrt.(smooth_map(line_free_noise(cube, chans) .^ 2, NOISE_SMOOTH_PX)), chans
 end
@@ -89,7 +83,7 @@ json_val(d::AbstractDict) = "{" * join(["$(json_val(string(k))): $(json_val(v))"
 
 function spectrum_pixels(column, mask)
     nx, ny = size(column)
-    edge = min(16, nx ÷ 8, ny ÷ 8)          # 16 px from the edge (as the MW reference-tile record), less on small maps
+    edge = min(16, nx ÷ 8, ny ÷ 8)          # 16 px from the edge, less on small maps
     ok = [(x, y) for x in 1 + edge:nx - edge, y in 1 + edge:ny - edge if mask[x, y]]
     isempty(ok) && return Tuple{Int,Int}[]
     vals = [column[x, y] for (x, y) in ok]

@@ -78,6 +78,19 @@ end
         @test DG.signal_channels(blank, mask; frac=0.5) == DG.signal_channels(model, mask; frac=0.5)
     end
 
+    @testset "line-free window tolerance" begin
+        # Channel centres sit 0.03 km/s inside the 0.1 km/s grid of the quoted windows, as in the Milky Way cube
+        # (-45.37 against a window edge at -45.4).
+        vel = collect(-54.37:1.0:-40.37)
+        in_win(a, b) = vel[DG.window_channels(vel, [(a, b)])]
+        @test in_win(-49.4, -45.4) ≈ collect(-49.37:1.0:-45.37)   # both edge centres are taken: 5 channels, not 3
+        @test in_win(-45.4, -49.4) == in_win(-49.4, -45.4)        # edge order does not matter
+        @test isempty(in_win(-45.30, -45.0))                      # -45.37 is 0.07 km/s outside: not taken
+        @test DG.window_channels([0.0, 1.0, 2.0], [(0.96, 1.04)]) == [2]
+        @test DG.window_channels([0.0, 1.0, 2.0], [(1.06, 1.5)]) == Int[]   # 0.06 km/s outside the edge: not taken
+        @test DG.window_channels([0.0, 1.0, 2.0], [(0.0, 0.5), (1.5, 2.0), (0.0, 0.5)]) == [1, 3]   # sorted, unique
+    end
+
     @testset "noise map smoothing" begin
         m = fill(2.0, 30, 20); m[5, 5] = NaN
         @test DG.smooth_map(m, 3.0) ≈ fill(2.0, 30, 20)        # a flat map stays flat, the gap is filled

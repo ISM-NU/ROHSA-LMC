@@ -96,6 +96,21 @@ function rohsa_model_cube(params, nv::Integer)
 end
 
 """
+    window_channels(vel, windows; tol=0.05) -> Vector{Int}
+
+Indices (1-based, sorted, unique) of the channels whose centre velocity lies in any `(a, b)` window, in either order.
+Windows quote their edges to 0.1 km/s, so a centre within `tol` km/s outside an edge still belongs to the window
+(a centre at -45.37 km/s is in the window ending at -45.4).
+"""
+function window_channels(vel::AbstractVector{<:Real}, windows; tol::Real=0.05)
+    chans = Int[]
+    for (a, b) in windows
+        append!(chans, [k for k in eachindex(vel) if min(a, b) - tol <= vel[k] <= max(a, b) + tol])
+    end
+    return sort(unique(chans))
+end
+
+"""
     line_free_noise(cube, channels) -> Matrix (nx, ny)
 
 Standard deviation (ddof 1) of each pixel's spectrum over the given channel indices (1-based), the line-free noise.
