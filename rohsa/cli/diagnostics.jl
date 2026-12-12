@@ -18,14 +18,15 @@ using CairoMakie
 # jobs.tsv, one fit per line, tab-separated, no header:
 #   name  cube  rohsa_dat  n_gauss  out_dir  noise  tsys_k  rms_map
 # cube = the cube ROHSA fitted (FITS, the region file); rohsa_dat = rohsa_n<N>.dat (.zst is read through zstd);
-# noise = "linefree:<v1>:<v2>[,<v1>:<v2>...]" (km/s windows: per-pixel variance with ddof 1 over those channels,
+# noise = "linefree:<v1>:<v2>[,<v1>:<v2>...]" (km/s windows, channel centres within 0.05 km/s: per-pixel variance with ddof 1 over those channels,
 # smoothed with an 8-pixel Gaussian, square root; smoothing the variance, not the std, keeps it unbiased, and a
 # smoothed map avoids the chi-square inflation of a noisy per-pixel noise, about (n-1)/(n-3) for n channels) or
 # "sigma:<K>" (one value); tsys_k = T_sys of the brightness term
 # sigma_e (1 + model / T_sys), 0 for none; rms_map = the rms_map.dat ROHSA used ("" to skip the second chi-square).
 #
 # Writes <out_dir>/diag.json, chi2_per_channel.csv and, with --figures 1, mosaics.png, sigma_mu.png, spectra.png,
-# chi2.png, residual_windows.png. A fit whose diag.json exists is skipped.
+# chi2.png, residual_windows.png. A fit whose diag.json exists is skipped. Exact zeros in the cube are blank channels and
+# count as missing data everywhere.
 
 const NARROW_CUTS = (2.03, 3.0)          # km/s: the project's cut (Doppler temperature 500 K) and the wider one
 const USED_SHARE = 0.01                  # a Gaussian "holds column" above this share of the model column
@@ -65,15 +66,17 @@ end
 
 function sigma_e_map(cube, vel, spec)
     kind, val = split(spec, ":"; limit=2)
-    kind == "sigma" && return parse(Float64, val)
+    kind == "sigma" && return parse(Float64, val), Int[]
     kind == "linefree" || throw(ArgumentError("noise must be linefree:... or sigma:..., not $spec"))
     chans = Int[]
     for w in split(val, ",")
         a, b = parse.(Float64, split(w, ":"))
-        append!(chans, [k for k in eachindex(vel) if min(a, b) - 1e-6 <= vel[k] <= max(a, b) + 1e-6])
+        # Windows quote channel centres to 0.1 km/s, so a centre within 0.05 km/s of an edge belongs to the window.
+        append!(chans, [k for k in eachindex(vel) if min(a, b) - 0.05 <= vel[k] <= max(a, b) + 0.05])
     end
+    chans = sort(unique(chans))
     length(chans) >= 2 || throw(ArgumentError("fewer than two line-free channels in $spec"))
-    return sqrt.(smooth_map(line_free_noise(cube, sort(unique(chans))) .^ 2, NOISE_SMOOTH_PX))
+    return sqrt.(smooth_map(line_free_noise(cube, chans) .^ 2, NOISE_SMOOTH_PX)), chans
 end
 
 json_val(v::AbstractString) = "\"" * replace(v, "\\" => "\\\\", "\"" => "\\\"") * "\""
@@ -105,7 +108,8 @@ function diagnose(job, figures::Bool)
     dv = vel[2] - vel[1]; v0 = vel[1]
     params = read_dat(dat, n, nx, ny)
     model = rohsa_model_cube(params, nv)
-    se = sigma_e_map(cube, vel, noise)
+    se, lf = sigma_e_map(cube, vel, noise)
+    cube[cube .== 0] .= NaN               # exact zeros are blank channels (no data), as in the production scorer
     mask = emission_mask(cube, se)
     sig = signal_channels(cube, mask)
     noise1 = brightness_noise(se, model; tsys)
@@ -121,6 +125,11 @@ function diagnose(job, figures::Bool)
         "emission_pixels" => count(mask), "signal_channels" => [sig[1], sig[end]], "signal_channel_count" => length(sig),
         "chi2_t22_mean" => mean(c1[sig]), "chi2_fit_noise_mean" => mean(c2[sig]),
         "chi2_t22_all_channels_mean" => mean(filter(isfinite, c1)),
+        "linefree_channels" => lf .- 1,
+        # The chi-square in the line-free channels themselves: 1 for a noise map that describes the residual there;
+        # above 1 when the residual holds more than noise (a baseline offset, model wings), which the rule's 1 ignores.
+        "chi2_linefree_mean" => isempty(lf) ? NaN : mean(c1[lf]),
+        "chi2_t22_mean_over_linefree" => isempty(lf) ? NaN : mean(c1[sig]) / mean(c1[lf]),
         "residual_skewness" => RohsaLMC.skewness(res), "residual_rms_k" => sqrt(mean(res .^ 2)),
         "model_over_data" => sum(model[mask, :]) / sum(filter(isfinite, cube[mask, :])),
         "width_spread" => ws.spread, "gaussian_share" => ws.share, "used_components" => length(used),
