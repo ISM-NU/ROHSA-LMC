@@ -14,6 +14,7 @@ using LinearAlgebra: mul!
 using Random
 using Statistics
 
+include("rohsa_diagnostics.jl")   # standard library only; defines skewness used below
 include("rohsa.jl")
 include("rohsa_layers.jl")
 include("derotate.jl")
@@ -26,5 +27,7 @@ export ROHSA_LAYER_NAMES, ROHSA_PHASE_NAMES, velocity_layer_weights, reference_c
 export build_layer_cubes, gaussian_phase_weights, build_phase_cubes
 export derotation_offset_grid, derotate_cube, blank_footprint, derotated_header, noise_sigma_map, fill_padding!
 export sanitize_reference, clamp_reference
+export gaussian_maps, sigma_mu_histogram, gaussian_spectra, rohsa_model_cube, line_free_noise, smooth_map, brightness_noise
+export emission_mask, chi2_per_channel, signal_channels, width_spread, narrow_share
 
 end

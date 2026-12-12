@@ -41,6 +41,7 @@ julia --project=. test/runtests.jl                       # tests
 julia --project=. rohsa/cli/preprocess.jl                # decomposition, default configs/rohsa/full_cube.toml
 julia --project=. rohsa/cli/layer_cubes.jl <region_dir> <n_gauss> <out_dir> [options]
 julia --project=. rohsa/cli/derotate_cube.jl <reference.fits> <out_dir> <config_dir> name=cube.fits ...
+julia --project=. rohsa/cli/diagnostics.jl --jobs <jobs.tsv> [--figures 1]   # per-Gaussian mosaics, sigma-mu histogram, spectra, chi-square per channel
 ```
 
 Each CLI prints its options in the header comment of the file. The full-cube

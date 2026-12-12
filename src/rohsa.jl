@@ -120,15 +120,6 @@ function finite_weighted_mean(values, weights)
     return total > 0 ? weighted / total : NaN
 end
 
-function skewness(values)
-    vals = [Float64(v) for v in values if isfinite(v)]
-    isempty(vals) && return NaN
-    m = mean(vals)
-    s = std(vals)
-    s == 0 && return NaN
-    return mean(((vals .- m) ./ s).^3)
-end
-
 function rohsa_width_group(weighted_sigma_kms::Real)
     # Width bins are descriptive reporting groups for ROHSA products, not a
     # production VGT mask or a validated thermal phase classifier.
