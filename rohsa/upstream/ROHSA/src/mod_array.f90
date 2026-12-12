@@ -39,6 +39,10 @@ module mod_array
   !! projected-gradient test, a failed line search, or a step that no longer lowers the cost at all (L-BFGS-B
   !! factr = 0, pgtol = 0 instead of 1e7 and 1e-5). For runs to a stationary point; off by default.
   logical, public :: strict_stop = .false.
+  !! strict_stop_spec: the same for every spectrum fit (minimize_spec: the mean-spectrum initialisation and
+  !! level 0), so the initialisation is fitted to a stationary point instead of stopping where the cost change
+  !! first falls below factr * machine epsilon. Off by default.
+  logical, public :: strict_stop_spec = .false.
 
   !! Live channel range (opt-in; off unless filename_range is set, and then a run without it is unchanged).
   !! In a mosaic whose pointings cover different channel ranges, the channels a pixel was not observed in hold a

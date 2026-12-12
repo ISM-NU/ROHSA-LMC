@@ -45,8 +45,9 @@ default and could become an upstream PR, but none is drafted (evidence:
 `test/rohsa_live_range.jl`). 0016 is local only, for studies of how two fits of
 nearly equal inputs move apart: `trace_prefix` writes the start point and every
 accepted iterate of each level (counters, cost, projected gradient, all
-parameters) and `strict_stop` lets the regularised levels run past L-BFGS-B's
-cost-change test (factr and pgtol 0). Both are off by default and leave the
+parameters), `strict_stop` lets the regularised levels run past L-BFGS-B's
+cost-change test (factr and pgtol 0) and `strict_stop_spec` does the same for the
+spectrum fits of the initialisation and level 0. All are off by default and leave the
 output byte-identical (test: `test/rohsa_trace.jl`). A 32 x 32 map with 16
 Gaussians writes about 0.4 MB per iterate of its last level, so trace small maps
 only. Applying all sixteen gives

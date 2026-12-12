@@ -3,8 +3,8 @@ using Random
 
 # Contract of the optimiser trace and strict stop (mod_array.f90 trace_prefix, strict_stop): the trace only
 # reads the optimiser state, so a traced fit is byte-identical to an untraced one, and the last record of the
-# full-resolution trace is the fit ROHSA writes. strict_stop is off by default; on, it lets a level run past
-# the cost-change test. Studies of how two fits of nearly equal inputs move apart rest on these.
+# full-resolution trace is the fit ROHSA writes. strict_stop and strict_stop_spec are off by default; on, they let
+# a level or a spectrum fit run past the cost-change test. Studies of how two fits of nearly equal inputs move apart rest on these.
 @testset "ROHSA optimiser trace leaves the fit unchanged" begin
     if Sys.which("gfortran") === nothing || Sys.which("make") === nothing
         @test_skip "gfortran or make not available"
@@ -114,6 +114,12 @@ using Random
                            if occursin("lbfgsb_stop n=$(3ng * ny * nx + ng) ", l)]
             @test evals(strict)[end] >= evals(loose)[end]
             @test read(joinpath(strict, "out.dat")) != read(joinpath(loose, "out.dat"))
+
+            # strict_stop_spec: the spectrum fits of the initialisation run at least as long as with the default stop.
+            specstrict = fit("specstrict", ",strict_stop_spec = .true.")
+            spec_evals(path) = sum(parse(Int, match(r"evals=(\d+)", l)[1]) for l in eachline(joinpath(path, "stdout.log"))
+                                   if occursin(r"lbfgsb_stop n=\d+ ", l) && parse(Int, match(r"n=(\d+)", l)[1]) <= 3ng)
+            @test spec_evals(specstrict) >= spec_evals(plain)
         end
     end
 end

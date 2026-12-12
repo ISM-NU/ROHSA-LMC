@@ -29,7 +29,7 @@ contains
 
     real(xp), intent(in), dimension(:), allocatable :: x
     
-    real(xp), parameter    :: factr  = 1.0d+7, pgtol  = 1.0d-5
+    real(xp)               :: factr, pgtol
     
     character(len=60)      :: task, csave
     logical                :: lsave(4)
@@ -51,6 +51,13 @@ contains
 
     allocate(residual(dim_v))
     residual = 0._xp
+
+    factr = 1.0d+7
+    pgtol = 1.0d-5
+    if (strict_stop_spec) then
+       factr = 0._xp
+       pgtol = 0._xp
+    end if
 
     tracing = .false.
     traced_start = .false.

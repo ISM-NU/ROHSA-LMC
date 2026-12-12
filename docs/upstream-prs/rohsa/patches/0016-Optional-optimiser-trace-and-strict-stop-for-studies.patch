@@ -2,7 +2,7 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
 Date: Sat, 12 Dec 2026 15:00:00 +0500
 Subject: [PATCH] Optional optimiser trace and strict stop (trace_prefix,
- strict_stop)
+ strict_stop, strict_stop_spec)
 
 For studies of how two fits of nearly equal inputs move apart. With
 trace_prefix, every regularised level writes <prefix>_y<ny>x<nx>.trace: the
@@ -14,21 +14,23 @@ point and iterates to <prefix>_spec.trace.
 
 strict_stop sets factr = 0 and pgtol = 0 in the regularised levels, so they
 stop only on the evaluation limit, the driver's projected-gradient test, a
-failed line search or a step that no longer lowers the cost.
+failed line search or a step that no longer lowers the cost. strict_stop_spec
+does the same for the spectrum fits, so the initialisation is fitted to a
+stationary point.
 
-Both are off by default, and a run without them is byte-identical.
+All are off by default, and a run without them is byte-identical.
 ---
- src/mod_array.f90    | 14 ++++++++++++
- src/mod_inout.f90    |  5 +++--
- src/mod_minimize.f90 | 63 +++++++++++++++++++++++++++++++++++++++++++++++++++-
- src/mod_rohsa.f90    |  7 ++++++
- 4 files changed, 86 insertions(+), 3 deletions(-)
+ src/mod_array.f90    | 18 +++++++++++++
+ src/mod_inout.f90    |  6 +++--
+ src/mod_minimize.f90 | 72 ++++++++++++++++++++++++++++++++++++++++++++++++++--
+ src/mod_rohsa.f90    |  7 +++++
+ 4 files changed, 99 insertions(+), 4 deletions(-)
 
 diff --git a/src/mod_array.f90 b/src/mod_array.f90
-index 082dfea..9c5328e 100644
+index 082dfea..61a736c 100644
 --- a/src/mod_array.f90
 +++ b/src/mod_array.f90
-@@ -26,6 +26,20 @@ module mod_array
+@@ -26,6 +26,24 @@ module mod_array
    character(len=512), public :: checkpoint_prefix = ''
    logical, public :: ckpt_level_active = .false.
  
@@ -45,12 +47,16 @@ index 082dfea..9c5328e 100644
 +  !! projected-gradient test, a failed line search, or a step that no longer lowers the cost at all (L-BFGS-B
 +  !! factr = 0, pgtol = 0 instead of 1e7 and 1e-5). For runs to a stationary point; off by default.
 +  logical, public :: strict_stop = .false.
++  !! strict_stop_spec: the same for every spectrum fit (minimize_spec: the mean-spectrum initialisation and
++  !! level 0), so the initialisation is fitted to a stationary point instead of stopping where the cost change
++  !! first falls below factr * machine epsilon. Off by default.
++  logical, public :: strict_stop_spec = .false.
 +
    !! Live channel range (opt-in; off unless filename_range is set, and then a run without it is unchanged).
    !! In a mosaic whose pointings cover different channel ranges, the channels a pixel was not observed in hold a
    !! fill value (0), not a measurement. With a range file, the data term of pixel (y,x) uses only the channels
 diff --git a/src/mod_inout.f90 b/src/mod_inout.f90
-index c52a8e4..3cd6b48 100644
+index c52a8e4..4062113 100644
 --- a/src/mod_inout.f90
 +++ b/src/mod_inout.f90
 @@ -3,7 +3,8 @@ module mod_inout
@@ -59,23 +65,33 @@ index c52a8e4..3cd6b48 100644
    use mod_convert
 -  use mod_array, only: regul_grad_adjoint, maxiter_last, checkpoint_at, checkpoint_prefix, filename_range
 +  use mod_array, only: regul_grad_adjoint, maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, &
-+       trace_prefix, strict_stop
++       trace_prefix, strict_stop, strict_stop_spec
    
    implicit none
    
-@@ -50,7 +51,7 @@ contains
+@@ -50,7 +51,8 @@ contains
           lambda_mu, lambda_sig, lambda_var_amp, lambda_var_mu, lambda_var_sig, lambda_lym_sig, amp_fact_init, &
           sig_init, lb_sig_init, ub_sig_init, lb_sig, ub_sig, init_option, maxiter_init, maxiter, m, noise, regul, &
           descent, lstd, ustd, iprint, iprint_init, save_grid, lym, init_grid, fileinit, init_spec, regul_grad_adjoint, &
 -         maxiter_last, checkpoint_at, checkpoint_prefix, filename_range
-+         maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, trace_prefix, strict_stop
++         maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, trace_prefix, strict_stop, &
++         strict_stop_spec
      
      open(unit=11, file=filename_parameters, status="old", iostat=ios)
      if (ios /= 0) stop "opening file error"
 diff --git a/src/mod_minimize.f90 b/src/mod_minimize.f90
-index 220010c..320bd57 100644
+index 220010c..2f31e38 100644
 --- a/src/mod_minimize.f90
 +++ b/src/mod_minimize.f90
+@@ -29,7 +29,7 @@ contains
+ 
+     real(xp), intent(in), dimension(:), allocatable :: x
+     
+-    real(xp), parameter    :: factr  = 1.0d+7, pgtol  = 1.0d-5
++    real(xp)               :: factr, pgtol
+     
+     character(len=60)      :: task, csave
+     logical                :: lsave(4)
 @@ -38,8 +38,11 @@ contains
      real(xp)               :: dsave(29)
      integer,  dimension(:), allocatable  :: nbd, iwa
@@ -88,10 +104,17 @@ index 220010c..320bd57 100644
      
      !     Allocate dynamic arrays
      allocate(nbd(n), g(n))
-@@ -49,6 +52,15 @@ contains
+@@ -49,6 +52,22 @@ contains
      allocate(residual(dim_v))
      residual = 0._xp
  
++    factr = 1.0d+7
++    pgtol = 1.0d-5
++    if (strict_stop_spec) then
++       factr = 0._xp
++       pgtol = 0._xp
++    end if
++
 +    tracing = .false.
 +    traced_start = .false.
 +    if (len_trim(trace_prefix) > 0) then
@@ -104,7 +127,7 @@ index 220010c..320bd57 100644
      ! Init nbd
      nbd = 2
      
-@@ -67,8 +79,13 @@ contains
+@@ -67,8 +86,13 @@ contains
            call myresidual(x, line, residual, n_gauss, dim_v)
            f = myfunc_spec(residual)          
            call mygrad_spec(n_gauss, g, residual, x, dim_v)
@@ -118,7 +141,7 @@ index 220010c..320bd57 100644
            !        1) Terminate if the total number of f and g evaluations
            !             exceeds maxiter.
            if (isave(34) .ge. maxiter) &
-@@ -85,6 +102,7 @@ contains
+@@ -85,6 +109,7 @@ contains
      ! not called again), so a budget stop cannot be told from convergence or a line-search failure.
      write(*,'(a,i0,a,i0,a,i0,a,es14.6,a,es10.3,2a)') " lbfgsb_stop n=", n, " iter=", isave(30), " evals=", isave(34), &
           " f=", f, " projg=", dsave(13), " task=", trim(task)
@@ -126,7 +149,7 @@ index 220010c..320bd57 100644
  
      deallocate(nbd, g)
      deallocate(iwa)
-@@ -116,7 +134,7 @@ contains
+@@ -116,7 +141,7 @@ contains
  
      logical, intent(in) :: lym !! if true --> activate 2-Gaussian decomposition for Lyman alpha nebula emission
      
@@ -135,7 +158,7 @@ index 220010c..320bd57 100644
      
      character(len=60)      :: task, csave
      logical                :: lsave(4)
-@@ -126,6 +144,8 @@ contains
+@@ -126,6 +151,8 @@ contains
      integer,  dimension(:), allocatable  :: nbd, iwa
      real(xp), dimension(:), allocatable  :: g, wa
      logical :: ckpt_done(size(checkpoint_at))
@@ -144,7 +167,7 @@ index 220010c..320bd57 100644
      
      !     Allocate dynamic arrays
      allocate(nbd(n), g(n))
-@@ -135,6 +155,15 @@ contains
+@@ -135,6 +162,15 @@ contains
      ckpt_done = .false.
      f = 0._xp
      g = 0._xp
@@ -160,7 +183,7 @@ index 220010c..320bd57 100644
  
      ! Init nbd
      nbd = 2
-@@ -158,8 +187,15 @@ contains
+@@ -158,8 +194,15 @@ contains
               call f_g_cube_fast(f, g, cube, x, dim_v, dim_y, dim_x, n_gauss, kernel, lambda_amp, lambda_mu, lambda_sig, &
                    lambda_var_amp, lambda_var_mu, lambda_var_sig, std_map)
            end if
@@ -176,7 +199,7 @@ index 220010c..320bd57 100644
            if (ckpt_level_active .and. len_trim(checkpoint_prefix) > 0) &
                 call write_checkpoints(x, n, n_gauss, dim_y, dim_x, f, isave(30), isave(34), dsave(13), ckpt_done)
            !        1) Terminate if the total number of f and g evaluations
-@@ -178,12 +214,37 @@ contains
+@@ -178,12 +221,37 @@ contains
      ! not called again), so a budget stop cannot be told from convergence or a line-search failure.
      write(*,'(a,i0,a,i0,a,i0,a,es14.6,a,es10.3,2a)') " lbfgsb_stop n=", n, " iter=", isave(30), " evals=", isave(34), &
           " f=", f, " projg=", dsave(13), " task=", trim(task)
