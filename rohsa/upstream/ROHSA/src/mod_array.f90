@@ -26,6 +26,24 @@ module mod_array
   character(len=512), public :: checkpoint_prefix = ''
   logical, public :: ckpt_level_active = .false.
 
+  !! Optimiser trace (opt-in, off unless trace_prefix is set; a run without it is unchanged). For a study of how
+  !! two runs on nearly equal inputs move apart. Every regularised level (mod_minimize minimize) writes
+  !! <trace_prefix>_y<dim_y>x<dim_x>.trace: a record at the start point and one per accepted iterate, each with
+  !! the L-BFGS-B counters and the whole parameter vector in float64. Every spectrum fit (minimize_spec: the
+  !! mean-spectrum initialisation and the level-0 fit) appends its start point and accepted iterates to
+  !! <trace_prefix>_spec.trace, numbered by spec_calls. A 32 x 32 map with 16 Gaussians writes about 0.4 MB per
+  !! iterate of its last level.
+  character(len=512), public :: trace_prefix = ''
+  integer, public :: spec_calls = 0
+  !! strict_stop: the regularised levels (minimize) stop only on the evaluation limit, the driver's
+  !! projected-gradient test, a failed line search, or a step that no longer lowers the cost at all (L-BFGS-B
+  !! factr = 0, pgtol = 0 instead of 1e7 and 1e-5). For runs to a stationary point; off by default.
+  logical, public :: strict_stop = .false.
+  !! strict_stop_spec: the same for every spectrum fit (minimize_spec: the mean-spectrum initialisation and
+  !! level 0), so the initialisation is fitted to a stationary point instead of stopping where the cost change
+  !! first falls below factr * machine epsilon. Off by default.
+  logical, public :: strict_stop_spec = .false.
+
   !! Live channel range (opt-in; off unless filename_range is set, and then a run without it is unchanged).
   !! In a mosaic whose pointings cover different channel ranges, the channels a pixel was not observed in hold a
   !! fill value (0), not a measurement. With a range file, the data term of pixel (y,x) uses only the channels
