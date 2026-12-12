@@ -27,6 +27,7 @@ const TEST_FILES = [
     ("rohsa_patches.jl", false),
     ("script_smoke.jl", true),
     ("docs_index.jl", false),
+    ("rohsa_diagnostics.jl", false),
 ]
 
 @testset "ROHSA-LMC" begin
