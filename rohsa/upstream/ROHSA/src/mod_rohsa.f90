@@ -105,6 +105,13 @@ contains
     print*, "fileout = '",trim(fileout),"'"
     print*, "timeout = '",trim(timeout),"'"
     print*, "fileinit = '",trim(fileinit),"'"
+
+    ! Optimiser trace (mod_array): start the spectrum-fit trace empty; minimize_spec appends to it.
+    if (len_trim(trace_prefix) > 0) then
+       print*, "trace_prefix = '", trim(trace_prefix), "'"
+       open(newunit=k, file=trim(trace_prefix)//"_spec.trace", access="stream", status="replace", iostat=ios)
+       if (ios == 0) close(k)
+    end if
     
     print*, " "
     print*, "______Parameters_____"

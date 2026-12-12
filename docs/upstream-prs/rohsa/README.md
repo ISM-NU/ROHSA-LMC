@@ -42,7 +42,14 @@ range: channels outside it carry no data term and pixels with an empty range
 none at all, for mosaics whose blocks cover different channels. It is off by
 default and could become an upstream PR, but none is drafted (evidence:
 `../../validation/rohsa-live-channel-range-2026-11-22.md`, test:
-`test/rohsa_live_range.jl`). Applying all fifteen gives
+`test/rohsa_live_range.jl`). 0016 is local only, for studies of how two fits of
+nearly equal inputs move apart: `trace_prefix` writes the start point and every
+accepted iterate of each level (counters, cost, projected gradient, all
+parameters) and `strict_stop` lets the regularised levels run past L-BFGS-B's
+cost-change test (factr and pgtol 0). Both are off by default and leave the
+output byte-identical (test: `test/rohsa_trace.jl`). A 32 x 32 map with 16
+Gaussians writes about 0.4 MB per iterate of its last level, so trace small maps
+only. Applying all sixteen gives
 `rohsa/upstream/ROHSA` exactly; `scripts/check_rohsa_patches.sh` checks that
 and runs in CI.
 
