@@ -108,8 +108,8 @@ function diagnose(job, figures::Bool)
     dv = vel[2] - vel[1]; v0 = vel[1]
     params = read_dat(dat, n, nx, ny)
     model = rohsa_model_cube(params, nv)
-    se, lf = sigma_e_map(cube, vel, noise)
     cube[cube .== 0] .= NaN               # exact zeros are blank channels (no data), as in the production scorer
+    se, lf = sigma_e_map(cube, vel, noise)
     mask = emission_mask(cube, se)
     sig = signal_channels(cube, mask)
     noise1 = brightness_noise(se, model; tsys)

@@ -207,8 +207,15 @@ over which the chi-square is averaged.
 """
 function signal_channels(cube, mask; frac::Real=0.05)
     nv = size(cube, 3)
-    mean_spec = [mean(Float64(cube[x, y, k]) for x in axes(cube, 1), y in axes(cube, 2)
-                      if mask[x, y] && isfinite(cube[x, y, k])) for k in 1:nv]
+    mean_spec = fill(NaN, nv)                 # NaN for a channel with no finite masked voxel (a blank channel)
+    for k in 1:nv
+        s = 0.0; n = 0
+        for y in axes(cube, 2), x in axes(cube, 1)
+            (mask[x, y] && isfinite(cube[x, y, k])) || continue
+            s += cube[x, y, k]; n += 1
+        end
+        n > 0 && (mean_spec[k] = s / n)
+    end
     peak = maximum(filter(isfinite, mean_spec))
     return [k for k in 1:nv if isfinite(mean_spec[k]) && mean_spec[k] >= frac * peak]
 end

@@ -74,6 +74,8 @@ end
         @test all(mask)
         @test isempty(setdiff(DG.signal_channels(model, mask; frac=0.5), 15:28))
         @test 22 + 1 in DG.signal_channels(model, mask; frac=0.5)
+        blank = copy(model); blank[:, :, 1:3] .= NaN        # blank channels carry no data
+        @test DG.signal_channels(blank, mask; frac=0.5) == DG.signal_channels(model, mask; frac=0.5)
     end
 
     @testset "noise map smoothing" begin
