@@ -8,7 +8,9 @@ submit jobs. VGT runs on the layer cubes use the VGT repo's own Slurm script
 | Script | What it does |
 |---|---|
 | `submit_rohsa.sh <config>` | Preflight a ROHSA config, size the job from its crop and N, submit `rohsa.slurm` |
-| `rohsa.slurm` | Rebuild ROHSA if its sources changed, run `rohsa/cli/preprocess.jl` with one OpenMP thread per allocated CPU |
+| `rohsa.slurm` | Rebuild ROHSA with the pinned GCC if its sources or compiler changed, run `rohsa/cli/preprocess.jl` with one OpenMP thread per allocated CPU |
+| `build_rohsa.sh` | Check gfortran is the pinned version, build ROHSA, write `ROHSA.build-info` (called by `rohsa.slurm`) |
+| `gcc_pin.sh` | The pinned GCC version and its module name (sourced by the two scripts above) |
 | `rohsa_preflight.jl <config>` | Read the cube dimensions and estimate peak memory |
 | `rohsa_layers.slurm` | Build low/main/high/model layer cubes and their VGT configs from a finished ROHSA run |
 | `derotate.slurm` | De-rotate cubes by the disk velocity and write a VGT config for each |
@@ -31,10 +33,15 @@ cd ~ && git clone <ROHSA-LMC remote> ROHSA-LMC && git clone <VGT.jl remote> VGT.
 Update with `git pull` when no job that uses the clone is queued or running. Only pushed commits reach the cluster.
 
 The ROHSA binary is not tracked: `rohsa.slurm` builds it on the
-cluster whenever a Fortran source is newer than the binary. Large cubes go in
+cluster (through `build_rohsa.sh`) whenever a Fortran source is newer than the
+binary or the binary was built by another gfortran. The build is pinned to one
+GCC version, fails on any other, and writes `ROHSA.build-info` next to the
+binary; cite that file with a result. Do not load the cluster's default `GCC`
+module for ROHSA. Why, the override and how to move the pin:
+`docs/rohsa-build-reproducibility.md`. Large cubes go in
 `data/` with `rsync -az --partial`, which resumes after a VPN drop.
 
-`module` only exists in a login shell: use `bash -lc "module load GCC && ..."`
+`module` only exists in a login shell: use `bash -lc "module load GCC/14.3.0 && ..."`
 over ssh, and `#!/bin/bash -l` in ad-hoc batch scripts. Julia packages live in
 the depot `.julia-irgetas` inside the repository (`JULIA_DEPOT_PATH`); set it up
 once with `julia --project=. -e 'using Pkg; Pkg.instantiate()'`.

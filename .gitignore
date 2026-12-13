@@ -41,3 +41,7 @@ inputs/*
 
 # shared data folder (symlink to ../lmc-data)
 /data
+
+# ROHSA build products written by hpc/irgetas/build_rohsa.sh
+rohsa/upstream/ROHSA/src/ROHSA.build-info*
+rohsa/upstream/ROHSA/src/.build.lock
