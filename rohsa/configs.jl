@@ -61,6 +61,7 @@ const ROHSA_CONFIG_KEYS = Dict(
     "iprint" => "iprint",
     "iprint_init" => "iprint-init",
     "save_grid" => "save-grid",
+    "upsample" => "upsample",
 )
 
 const ROHSA_AUTO_CONFIG_KEYS = Dict(
@@ -116,6 +117,10 @@ const OPTIONAL_ROHSA_OPTIONS = Dict(
     # (read with read_rohsa_checkpoint). Emitted only when set, so older binaries still read the namelist.
     "maxiter-last" => "0",
     "checkpoint-at" => "",
+    # How the parameters of one level of the hierarchical descent start the next (mod_functions.f90): "replicate"
+    # (default, the 2 x 2 copy) or "bilinear" (cell-centred interpolation, patch 0017). Emitted only when
+    # "bilinear", so older binaries still read the namelist.
+    "upsample" => "replicate",
     # Per-pixel noise for ROHSA (2D FITS, crop-sized, Julia x-y order). Empty = one level from the cube
     # (robust_channel_difference_noise). Pixels with NaN or <= 0 are written as 0, which ROHSA skips in the data
     # term at the full-resolution level (their parameters follow the smoothing term): used for held-out blocks.
@@ -185,6 +190,14 @@ function parse_checkpoint_at(raw::AbstractString)
     length(vals) <= 64 || throw(ArgumentError("checkpoint_at takes at most 64 values"))
     all(>(0), vals) || throw(ArgumentError("checkpoint_at values must be positive"))
     return sort(unique(vals))
+end
+
+const ROHSA_UPSAMPLE_MODES = ("replicate", "bilinear")
+
+function parse_upsample(raw::AbstractString)
+    raw in ROHSA_UPSAMPLE_MODES ||
+        throw(ArgumentError("upsample must be one of $(join(ROHSA_UPSAMPLE_MODES, ", ")), got $(repr(raw))"))
+    return String(raw)
 end
 
 function parse_int_list(raw::AbstractString)
@@ -264,6 +277,7 @@ Base.@kwdef struct RohsaConfig
     maxiter::Int
     maxiter_last::Int  # 0: the full-resolution level keeps maxiter
     checkpoint_at::Vector{Int}
+    upsample::String  # "replicate" or "bilinear"
     m::Int
     noise::Bool
     regul::Bool
@@ -360,6 +374,7 @@ function RohsaConfig(o::Dict{String, String})
         maxiter=getint("maxiter"),
         maxiter_last=getint("maxiter-last"),
         checkpoint_at=parse_checkpoint_at(o["checkpoint-at"]),
+        upsample=parse_upsample(o["upsample"]),
         m=getint("m"),
         noise=getflag("rohsa-noise"),
         regul=getflag("regul"),
@@ -461,6 +476,7 @@ function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_pa
         # Live channel range file (missing_data = "skip"); emitted only when set, so older binaries still read the namelist.
         isempty(range_path) || println(io, "    ,filename_range = '$(abspath(range_path))'")
         cfg.maxiter_last > 0 && println(io, "    ,maxiter_last = $(cfg.maxiter_last)")
+        cfg.upsample == "replicate" || println(io, "    ,upsample = '$(cfg.upsample)'")
         if !isempty(cfg.checkpoint_at)
             ckpt_dir = joinpath(dirname(abspath(out_path)), "checkpoints")
             mkpath(ckpt_dir)
@@ -473,7 +489,7 @@ function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_pa
 end
 
 function rohsa_trace_config(cfg::RohsaConfig, cand::RohsaCandidate)
-    return Dict(
+    trace = Dict(
         "config_path" => cfg.config_path,
         "default_source" => "rohsa/upstream/ROHSA/ROHSApy.ipynb",
         "n_gauss" => cand.n_gauss,
@@ -500,4 +516,7 @@ function rohsa_trace_config(cfg::RohsaConfig, cand::RohsaCandidate)
         "ustd" => cfg.ustd,
         "save_grid" => fortran_bool(cfg.save_grid),
     )
+    # Only when not the default, so the trace of a default run is unchanged.
+    cfg.upsample == "replicate" || (trace["upsample"] = cfg.upsample)
+    return trace
 end

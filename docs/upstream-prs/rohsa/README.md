@@ -50,7 +50,11 @@ cost-change test (factr and pgtol 0) and `strict_stop_spec` does the same for th
 spectrum fits of the initialisation and level 0. All are off by default and leave the
 output byte-identical (test: `test/rohsa_trace.jl`). A 32 x 32 map with 16
 Gaussians writes about 0.4 MB per iterate of its last level, so trace small maps
-only. Applying all sixteen gives
+only. 0017 is local only: `upsample = 'bilinear'` starts each level of the hierarchical
+descent from a cell-centred bilinear interpolation of the coarser level's parameters
+instead of the 2 x 2 copy (`go_up_level_bilinear`). The default `'replicate'` is the
+original copy and leaves the output byte-identical; any other value stops the run (test:
+`test/rohsa_upsample.jl`). Applying all seventeen gives
 `rohsa/upstream/ROHSA` exactly; `scripts/check_rohsa_patches.sh` checks that
 and runs in CI.
 

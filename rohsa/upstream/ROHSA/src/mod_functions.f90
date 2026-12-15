@@ -10,7 +10,7 @@ module mod_functions
 
   private
   
-  public :: mean_array, mean_map, dim2nside, dim_data2dim_cube, reshape_up, reshape_down, go_up_level, init_spectrum, &
+  public :: mean_array, mean_map, dim2nside, dim_data2dim_cube, reshape_up, reshape_down, go_up_level, go_up_level_bilinear, init_spectrum, &
        upgrade, update, set_stdmap, std_spectrum, mean_spectrum, max_spectrum, init_grid_params, init_new_gauss, &
        reshape_noise_up, mean_array_live, mean_map_live
 
@@ -285,6 +285,50 @@ contains
 
     deallocate(cube_params_down)
   end subroutine go_up_level
+
+
+  subroutine go_up_level_bilinear(cube_params)
+    !! Projection of the solution at next level (nside += 1) by cell-centred bilinear interpolation.
+    !! Along one axis with parent values p(1:m), the children are c(2i-1) = 0.75 p(i) + 0.25 p(max(i-1,1)) and
+    !! c(2i) = 0.75 p(i) + 0.25 p(min(i+1,m)): the edges are clamped, and for m = 1 this is go_up_level. The
+    !! interpolation is applied along y, then x, for every parameter plane. Each child is a convex combination of
+    !! parents, so the constant bounds of the parameters (amplitude >= 0, mean within 0 and dim_v, sigma within
+    !! lb_sig and ub_sig) still hold. The amplitude cap of init_bounds is the maximum of the pixel's own spectrum
+    !! and is not preserved, as with go_up_level; L-BFGS-B projects the start point onto it.
+    implicit none
+
+    real(xp), intent(inout), dimension(:,:,:), allocatable :: cube_params !! cube of parameters
+
+    integer :: i, im, ip
+    integer, dimension(3) :: dim
+    real(xp), dimension(:,:,:), allocatable :: cube_params_down, cube_params_y
+
+    dim = shape(cube_params)
+    allocate(cube_params_down(dim(1), dim(2), dim(3)))
+    cube_params_down = cube_params
+
+    ! Along y (second index)
+    allocate(cube_params_y(dim(1), dim(2)*2, dim(3)))
+    do i=1,dim(2)
+       im = max(i-1, 1)
+       ip = min(i+1, dim(2))
+       cube_params_y(:,2*i-1,:) = 0.75_xp*cube_params_down(:,i,:) + 0.25_xp*cube_params_down(:,im,:)
+       cube_params_y(:,2*i,:) = 0.75_xp*cube_params_down(:,i,:) + 0.25_xp*cube_params_down(:,ip,:)
+    enddo
+
+    deallocate(cube_params)
+    allocate(cube_params(dim(1), dim(2)*2, dim(3)*2))
+
+    ! Along x (third index)
+    do i=1,dim(3)
+       im = max(i-1, 1)
+       ip = min(i+1, dim(3))
+       cube_params(:,:,2*i-1) = 0.75_xp*cube_params_y(:,:,i) + 0.25_xp*cube_params_y(:,:,im)
+       cube_params(:,:,2*i) = 0.75_xp*cube_params_y(:,:,i) + 0.25_xp*cube_params_y(:,:,ip)
+    enddo
+
+    deallocate(cube_params_down, cube_params_y)
+  end subroutine go_up_level_bilinear
 
   
   subroutine init_spectrum(n_gauss, params, dim_v, line, amp_fact_init, sig_init, lb_sig, ub_sig, maxiter, m, iprint)

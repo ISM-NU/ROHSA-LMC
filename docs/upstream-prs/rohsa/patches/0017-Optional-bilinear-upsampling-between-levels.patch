@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 12:00:00 +0500
+Subject: [PATCH] Optional bilinear upsampling between levels (upsample)
+
+At each step of the hierarchical descent go_up_level copies the parameters of
+every parent pixel into its 2 x 2 children, so the start of the next level has
+straight edges on multiples of the coarse cell. With upsample = 'bilinear' the
+children are interpolated instead, cell-centred and separable with clamped
+edges: along one axis c(2i-1) = 0.75 p(i) + 0.25 p(max(i-1,1)) and
+c(2i) = 0.75 p(i) + 0.25 p(min(i+1,m)), first along y, then along x, for every
+parameter plane. For a 1 x 1 parent this equals the copy. Every child is a
+convex combination of parents, so the constant parameter bounds (amplitude >= 0,
+mean, sigma) still hold. The amplitude cap of init_bounds, the maximum of the
+pixel's own spectrum, is not preserved, as with the copy; L-BFGS-B projects the
+start point onto it.
+
+upsample takes 'replicate' (default, the original copy) or 'bilinear'; any other
+value stops the run with a message. A run without the key is byte-identical.
+---
+ src/mod_array.f90     |  5 +++++
+ src/mod_functions.f90 | 46 +++++++++++++++++++++++++++++++++++++++++++++-
+ src/mod_inout.f90     |  9 +++++++--
+ src/mod_rohsa.f90     |  7 ++++++-
+ 4 files changed, 63 insertions(+), 4 deletions(-)
+
+diff --git a/src/mod_array.f90 b/src/mod_array.f90
+index 61a736c..ccb9b97 100644
+--- a/src/mod_array.f90
++++ b/src/mod_array.f90
+@@ -44,6 +44,11 @@ module mod_array
+   !! first falls below factr * machine epsilon. Off by default.
+   logical, public :: strict_stop_spec = .false.
+ 
++  !! Parameter upsampling between levels of the hierarchical descent (go_up_level in mod_functions). 'replicate'
++  !! (default, the original behaviour) copies each parent pixel into its 2 x 2 children. 'bilinear' starts the next
++  !! level from a cell-centred bilinear interpolation (go_up_level_bilinear). Any other value stops the run.
++  character(len=16), public :: upsample = 'replicate'
++
+   !! Live channel range (opt-in; off unless filename_range is set, and then a run without it is unchanged).
+   !! In a mosaic whose pointings cover different channel ranges, the channels a pixel was not observed in hold a
+   !! fill value (0), not a measurement. With a range file, the data term of pixel (y,x) uses only the channels
+diff --git a/src/mod_functions.f90 b/src/mod_functions.f90
+index e208df6..7bffab4 100644
+--- a/src/mod_functions.f90
++++ b/src/mod_functions.f90
+@@ -10,7 +10,7 @@ module mod_functions
+ 
+   private
+   
+-  public :: mean_array, mean_map, dim2nside, dim_data2dim_cube, reshape_up, reshape_down, go_up_level, init_spectrum, &
++  public :: mean_array, mean_map, dim2nside, dim_data2dim_cube, reshape_up, reshape_down, go_up_level, go_up_level_bilinear, init_spectrum, &
+        upgrade, update, set_stdmap, std_spectrum, mean_spectrum, max_spectrum, init_grid_params, init_new_gauss, &
+        reshape_noise_up, mean_array_live, mean_map_live
+ 
+@@ -286,6 +286,50 @@ contains
+     deallocate(cube_params_down)
+   end subroutine go_up_level
+ 
++
++  subroutine go_up_level_bilinear(cube_params)
++    !! Projection of the solution at next level (nside += 1) by cell-centred bilinear interpolation.
++    !! Along one axis with parent values p(1:m), the children are c(2i-1) = 0.75 p(i) + 0.25 p(max(i-1,1)) and
++    !! c(2i) = 0.75 p(i) + 0.25 p(min(i+1,m)): the edges are clamped, and for m = 1 this is go_up_level. The
++    !! interpolation is applied along y, then x, for every parameter plane. Each child is a convex combination of
++    !! parents, so the constant bounds of the parameters (amplitude >= 0, mean within 0 and dim_v, sigma within
++    !! lb_sig and ub_sig) still hold. The amplitude cap of init_bounds is the maximum of the pixel's own spectrum
++    !! and is not preserved, as with go_up_level; L-BFGS-B projects the start point onto it.
++    implicit none
++
++    real(xp), intent(inout), dimension(:,:,:), allocatable :: cube_params !! cube of parameters
++
++    integer :: i, im, ip
++    integer, dimension(3) :: dim
++    real(xp), dimension(:,:,:), allocatable :: cube_params_down, cube_params_y
++
++    dim = shape(cube_params)
++    allocate(cube_params_down(dim(1), dim(2), dim(3)))
++    cube_params_down = cube_params
++
++    ! Along y (second index)
++    allocate(cube_params_y(dim(1), dim(2)*2, dim(3)))
++    do i=1,dim(2)
++       im = max(i-1, 1)
++       ip = min(i+1, dim(2))
++       cube_params_y(:,2*i-1,:) = 0.75_xp*cube_params_down(:,i,:) + 0.25_xp*cube_params_down(:,im,:)
++       cube_params_y(:,2*i,:) = 0.75_xp*cube_params_down(:,i,:) + 0.25_xp*cube_params_down(:,ip,:)
++    enddo
++
++    deallocate(cube_params)
++    allocate(cube_params(dim(1), dim(2)*2, dim(3)*2))
++
++    ! Along x (third index)
++    do i=1,dim(3)
++       im = max(i-1, 1)
++       ip = min(i+1, dim(3))
++       cube_params(:,:,2*i-1) = 0.75_xp*cube_params_y(:,:,i) + 0.25_xp*cube_params_y(:,:,im)
++       cube_params(:,:,2*i) = 0.75_xp*cube_params_y(:,:,i) + 0.25_xp*cube_params_y(:,:,ip)
++    enddo
++
++    deallocate(cube_params_down, cube_params_y)
++  end subroutine go_up_level_bilinear
++
+   
+   subroutine init_spectrum(n_gauss, params, dim_v, line, amp_fact_init, sig_init, lb_sig, ub_sig, maxiter, m, iprint)
+     !! Initialization of the mean sprectrum with N Gaussian
+diff --git a/src/mod_inout.f90 b/src/mod_inout.f90
+index 4062113..d9c6c49 100644
+--- a/src/mod_inout.f90
++++ b/src/mod_inout.f90
+@@ -4,7 +4,7 @@ module mod_inout
+   use mod_constants
+   use mod_convert
+   use mod_array, only: regul_grad_adjoint, maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, &
+-       trace_prefix, strict_stop, strict_stop_spec
++       trace_prefix, strict_stop, strict_stop_spec, upsample
+   
+   implicit none
+   
+@@ -52,7 +52,7 @@ contains
+          sig_init, lb_sig_init, ub_sig_init, lb_sig, ub_sig, init_option, maxiter_init, maxiter, m, noise, regul, &
+          descent, lstd, ustd, iprint, iprint_init, save_grid, lym, init_grid, fileinit, init_spec, regul_grad_adjoint, &
+          maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, trace_prefix, strict_stop, &
+-         strict_stop_spec
++         strict_stop_spec, upsample
+     
+     open(unit=11, file=filename_parameters, status="old", iostat=ios)
+     if (ios /= 0) stop "opening file error"
+@@ -60,6 +60,11 @@ contains
+     read(11, user_parameters)
+     
+     close(11)
++
++    if (trim(upsample) /= 'replicate' .and. trim(upsample) /= 'bilinear') then
++       print*, "upsample keyword should be 'replicate' or 'bilinear', got '", trim(upsample), "'"
++       error stop
++    end if
+   end subroutine read_parameters
+ 
+ 
+diff --git a/src/mod_rohsa.f90 b/src/mod_rohsa.f90
+index 821ce36..d0cbc91 100644
+--- a/src/mod_rohsa.f90
++++ b/src/mod_rohsa.f90
+@@ -270,6 +270,7 @@ contains
+ 
+        if (descent .eqv. .true.) then
+           print*, "Start hierarchical descent"
++          if (trim(upsample) == 'bilinear') print*, "upsample = 'bilinear'"
+ 
+           if (save_grid .eqv. .true.) then
+              !Open file time step
+@@ -376,7 +377,11 @@ contains
+              end if
+ 
+              ! Propagate solution on new grid (higher resolution)
+-             call go_up_level(fit_params)
++             if (trim(upsample) == 'bilinear') then
++                call go_up_level_bilinear(fit_params)
++             else
++                call go_up_level(fit_params)
++             end if
+              write(*,*) " "
+              write(*,*) "Interpolate parameters level ", n!, ">", power
+ 

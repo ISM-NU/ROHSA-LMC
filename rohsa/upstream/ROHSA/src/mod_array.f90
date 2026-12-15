@@ -44,6 +44,11 @@ module mod_array
   !! first falls below factr * machine epsilon. Off by default.
   logical, public :: strict_stop_spec = .false.
 
+  !! Parameter upsampling between levels of the hierarchical descent (go_up_level in mod_functions). 'replicate'
+  !! (default, the original behaviour) copies each parent pixel into its 2 x 2 children. 'bilinear' starts the next
+  !! level from a cell-centred bilinear interpolation (go_up_level_bilinear). Any other value stops the run.
+  character(len=16), public :: upsample = 'replicate'
+
   !! Live channel range (opt-in; off unless filename_range is set, and then a run without it is unchanged).
   !! In a mosaic whose pointings cover different channel ranges, the channels a pixel was not observed in hold a
   !! fill value (0), not a measurement. With a range file, the data term of pixel (y,x) uses only the channels
