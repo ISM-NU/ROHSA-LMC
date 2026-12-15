@@ -22,7 +22,7 @@ using Random
     @test wrapper.upstream_rohsa_source_dir() == normpath(joinpath(@__DIR__, "..", "rohsa", "upstream", "ROHSA"))
     @test wrapper.upstream_rohsa_binary() == joinpath(wrapper.upstream_rohsa_source_dir(), "src", "ROHSA")
 
-    override_cfg, no_adjoint_cfg, budget_cfg, noise_cfg = mktempdir() do dir
+    override_cfg, no_adjoint_cfg, budget_cfg, noise_cfg, upsample_cfg = mktempdir() do dir
         config_text = """
         [input]
         input = "data/exp_raw/component.fits"
@@ -66,6 +66,7 @@ using Random
             wrapper.parse_args(["--config", config_path])
         end
         @test_throws ArgumentError load(config_text * "checkpoint_at = [0]\n")
+        @test_throws ArgumentError load(config_text * "upsample = \"cubic\"\n")
         skip_text = replace(config_text, "noise = false" => "noise = true") * "missing_data = \"skip\"\n"
         @test_throws ArgumentError load(replace(skip_text, "regul = true" => "regul = false"))
         @test_throws ArgumentError load(config_text * "missing_data = \"skip\"\n")
@@ -73,7 +74,8 @@ using Random
         load(config_text), load(config_text * "regul_grad_adjoint = false\n"),
         load(config_text * "maxiter_last = 5000\ncheckpoint_at = [800, 100]\n"),
         load(skip_text * "noise_estimate = \"line_free\"\nnoise_per_pixel = true\nnoise_channels = \"1-10,95-106\"\n" *
-             "noise_floor_quantile = 0.01\nchannel_range_file = \"ranges.fits\"\n")
+             "noise_floor_quantile = 0.01\nchannel_range_file = \"ranges.fits\"\n"),
+        load(config_text * "upsample = \"bilinear\"\n")
     end
     @test override_cfg.n_gauss == [4, 6]
     @test (override_cfg.noise_estimate, override_cfg.noise_per_pixel, override_cfg.noise_channels) ==
@@ -315,6 +317,13 @@ using Random
         @test occursin("maxiter_last = 5000", text)
         @test occursin("checkpoint_at = 100,800", text)
         @test occursin("checkpoint_prefix = '$(joinpath(dir, "checkpoints", "rohsa_n6"))'", text)
+        # Upsampling between levels: "replicate" is the default and writes nothing; "bilinear" is emitted and recorded.
+        @test override_cfg.upsample == "replicate" && !occursin("upsample", text)
+        @test !haskey(wrapper.rohsa_trace_config(override_cfg, cand), "upsample")
+        @test upsample_cfg.upsample == "bilinear"
+        wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, upsample_cfg, cand)
+        @test occursin(",upsample = 'bilinear'", read(params_path, String))
+        @test wrapper.rohsa_trace_config(upsample_cfg, cand)["upsample"] == "bilinear"
         # Live channel range file: emitted only when given.
         @test !occursin("filename_range", text)
         wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, override_cfg, cand;

@@ -117,6 +117,12 @@ ranges (all opt-in in `[input]`; the defaults reproduce earlier runs):
 
 Evidence: `docs/validation/rohsa-live-channel-range-2026-11-22.md`.
 
+`upsample` in `[rohsa]` (`"replicate"` default, or `"bilinear"`): how the fit of one
+level of the hierarchical descent starts the next. `"replicate"` copies each pixel
+into its 2 x 2 children; `"bilinear"` interpolates the parameters (cell-centred,
+edges clamped, `go_up_level_bilinear`, patch 0017). Local only; the default leaves
+the output unchanged, and the key is written to the namelist only for `"bilinear"`.
+
 To use a different config file:
 
 ```bash

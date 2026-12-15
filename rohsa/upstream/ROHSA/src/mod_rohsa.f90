@@ -270,6 +270,7 @@ contains
 
        if (descent .eqv. .true.) then
           print*, "Start hierarchical descent"
+          if (trim(upsample) == 'bilinear') print*, "upsample = 'bilinear'"
 
           if (save_grid .eqv. .true.) then
              !Open file time step
@@ -376,7 +377,11 @@ contains
              end if
 
              ! Propagate solution on new grid (higher resolution)
-             call go_up_level(fit_params)
+             if (trim(upsample) == 'bilinear') then
+                call go_up_level_bilinear(fit_params)
+             else
+                call go_up_level(fit_params)
+             end if
              write(*,*) " "
              write(*,*) "Interpolate parameters level ", n!, ">", power
 
