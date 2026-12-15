@@ -63,7 +63,7 @@ contains
 
     if (trim(upsample) /= 'replicate' .and. trim(upsample) /= 'bilinear') then
        print*, "upsample keyword should be 'replicate' or 'bilinear', got '", trim(upsample), "'"
-       stop
+       error stop
     end if
   end subroutine read_parameters
 

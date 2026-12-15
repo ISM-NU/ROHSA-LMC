@@ -119,7 +119,7 @@ end
                 cmd = addenv(Cmd(`$(joinpath(build, "ROHSA")) $params`; dir=out), "OMP_NUM_THREADS" => "2")
                 ok = success(pipeline(ignorestatus(cmd); stdout=joinpath(out, "stdout.log"), stderr=joinpath(out, "stderr.log")))
                 check && @test ok
-                return out
+                return check ? out : (out, ok)
             end
 
             # Default and explicit 'replicate': every file the run writes is identical.
@@ -175,8 +175,9 @@ end
                 @test isapprox(start, repeat(coarse; inner=(1, 2, 2)); rtol=1e-10) == (n == 0)
             end
 
-            # Any other value stops the run with a message.
-            bad = fit("bad", ",upsample = 'cubic'"; check=false)
+            # Any other value stops the run with a message and a nonzero exit status.
+            bad, okbad = fit("bad", ",upsample = 'cubic'"; check=false)
+            @test !okbad
             @test occursin("upsample keyword should be", read(joinpath(bad, "stdout.log"), String))
             @test !isfile(joinpath(bad, "out.dat"))
         end
