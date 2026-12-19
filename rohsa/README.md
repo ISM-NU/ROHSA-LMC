@@ -123,6 +123,34 @@ into its 2 x 2 children; `"bilinear"` interpolates the parameters (cell-centred,
 edges clamped, `go_up_level_bilinear`, patch 0017). Local only; the default leaves
 the output unchanged, and the key is written to the namelist only for `"bilinear"`.
 
+`init_params` in `[rohsa]` (a path, empty by default): start the fit from a given parameter grid instead of
+ROHSA's coarse-to-fine descent. This is ROHSA's own `init_grid` / `fileinit` option: the descent is skipped and
+only the full-resolution level runs, from the grid, for `maxiter` evaluations. The file has ROHSA's output format
+(rows `y x A mean sigma`, 0-based pixels, `mean` counted from channel 1; the `.dat` of an earlier run works as it is),
+one row per Gaussian per pixel, so N and the map size must match the run; the wrapper checks the row count. `{region}`
+and `{run}` in the path stand for the region and run label. Written to the namelist only when set.
+
+In Julia (`using RohsaLMC`), parameters are a `(3N, nx, ny)` array as `read_rohsa_parameters` returns it (amplitude,
+centre, width per Gaussian; centres zero-based channels, widths in channels):
+
+```julia
+coarse = read_rohsa_parameters("coarse_fit.dat", 4, 64, 64)          # fit of a 2x coarser cube
+cmap = rohsa_channel_map(v_coarse, v_fine)                           # only if the channel axis differs
+start = upsample_rohsa_parameters(coarse, 128, 128; cmap.scale, cmap.offset)
+write_rohsa_start("start_fine.dat", start)                           # then init_params = "start_fine.dat"
+```
+
+`upsample_rohsa_parameters` interpolates each parameter plane linearly in x then y, cell-centred with clamped ends
+(fine cell `i` of `n` sits at coarse coordinate `(i - 1/2) m / n + 1/2`), so any size ratio works; for a map twice as
+large it is the `upsample = "bilinear"` start of the descent. A centre `c` becomes `offset + scale * c` and a width
+`scale * s` when the channel axis changes (`scale = dv_coarse / dv_fine`, `offset = (v0_coarse - v0_fine) / dv_fine`);
+amplitudes are brightness values and are not rescaled. Gaussians are interpolated by index: where the order of the
+components swaps between neighbouring pixels, the result mixes them. `write_rohsa_start` accepts any array, so a start
+cube built by hand (for example the centres of a converged fit shifted by a few channels) works the same way.
+Limits: ROHSA's `b_params` (the mean width its width-variance term pulls towards) starts as the mean of the start
+width map instead of the level-0 spectrum fit, and a subset of the coarse levels cannot be chosen: the run is either
+the whole descent or the full-resolution level alone.
+
 To use a different config file:
 
 ```bash
