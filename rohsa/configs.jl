@@ -62,6 +62,7 @@ const ROHSA_CONFIG_KEYS = Dict(
     "iprint_init" => "iprint-init",
     "save_grid" => "save-grid",
     "upsample" => "upsample",
+    "init_params" => "init-params",
 )
 
 const ROHSA_AUTO_CONFIG_KEYS = Dict(
@@ -121,6 +122,12 @@ const OPTIONAL_ROHSA_OPTIONS = Dict(
     # (default, the 2 x 2 copy) or "bilinear" (cell-centred interpolation, patch 0017). Emitted only when
     # "bilinear", so older binaries still read the namelist.
     "upsample" => "replicate",
+    # Start the fit from a given parameter grid instead of ROHSA's coarse-to-fine descent: ROHSA's own
+    # `init_grid` / `fileinit`, which runs only the full-resolution level (maxiter evaluations) from the grid. The
+    # file is in ROHSA's output format (write_rohsa_start writes it from a parameter cube; a previous run's .dat
+    # works as it is) and must match the region's map size and N. "{region}" and "{run}" in the path stand for the
+    # region and run label. Empty = no start grid (default). Emitted only when set.
+    "init-params" => "",
     # Per-pixel noise for ROHSA (2D FITS, crop-sized, Julia x-y order). Empty = one level from the cube
     # (robust_channel_difference_noise). Pixels with NaN or <= 0 are written as 0, which ROHSA skips in the data
     # term at the full-resolution level (their parameters follow the smoothing term): used for held-out blocks.
@@ -278,6 +285,7 @@ Base.@kwdef struct RohsaConfig
     maxiter_last::Int  # 0: the full-resolution level keeps maxiter
     checkpoint_at::Vector{Int}
     upsample::String  # "replicate" or "bilinear"
+    init_params::String  # "": ROHSA's own descent; else the path of a start grid (see OPTIONAL_ROHSA_OPTIONS)
     m::Int
     noise::Bool
     regul::Bool
@@ -375,6 +383,7 @@ function RohsaConfig(o::Dict{String, String})
         maxiter_last=getint("maxiter-last"),
         checkpoint_at=parse_checkpoint_at(o["checkpoint-at"]),
         upsample=parse_upsample(o["upsample"]),
+        init_params=o["init-params"],
         m=getint("m"),
         noise=getflag("rohsa-noise"),
         regul=getflag("regul"),
@@ -436,7 +445,7 @@ struct RohsaCandidate
 end
 
 function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_path, cfg::RohsaConfig, cand::RohsaCandidate;
-                                range_path::AbstractString="")
+                                range_path::AbstractString="", init_path::AbstractString="")
     open(path, "w") do io
         # Upstream ROHSA consumes a Fortran namelist. Numeric real values are
         # emitted with d0 exponents to match the original examples.
@@ -477,6 +486,8 @@ function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_pa
         isempty(range_path) || println(io, "    ,filename_range = '$(abspath(range_path))'")
         cfg.maxiter_last > 0 && println(io, "    ,maxiter_last = $(cfg.maxiter_last)")
         cfg.upsample == "replicate" || println(io, "    ,upsample = '$(cfg.upsample)'")
+        # Start grid (init_params): ROHSA skips the descent and fits only the full-resolution level from it.
+        isempty(init_path) || println(io, "    ,init_grid = .true.\n    ,fileinit = '$(abspath(init_path))'")
         if !isempty(cfg.checkpoint_at)
             ckpt_dir = joinpath(dirname(abspath(out_path)), "checkpoints")
             mkpath(ckpt_dir)
@@ -518,5 +529,6 @@ function rohsa_trace_config(cfg::RohsaConfig, cand::RohsaCandidate)
     )
     # Only when not the default, so the trace of a default run is unchanged.
     cfg.upsample == "replicate" || (trace["upsample"] = cfg.upsample)
+    isempty(cfg.init_params) || (trace["init_params"] = cfg.init_params)
     return trace
 end

@@ -22,7 +22,7 @@ using Random
     @test wrapper.upstream_rohsa_source_dir() == normpath(joinpath(@__DIR__, "..", "rohsa", "upstream", "ROHSA"))
     @test wrapper.upstream_rohsa_binary() == joinpath(wrapper.upstream_rohsa_source_dir(), "src", "ROHSA")
 
-    override_cfg, no_adjoint_cfg, budget_cfg, noise_cfg, upsample_cfg = mktempdir() do dir
+    override_cfg, no_adjoint_cfg, budget_cfg, noise_cfg, upsample_cfg, init_cfg = mktempdir() do dir
         config_text = """
         [input]
         input = "data/exp_raw/component.fits"
@@ -75,7 +75,8 @@ using Random
         load(config_text * "maxiter_last = 5000\ncheckpoint_at = [800, 100]\n"),
         load(skip_text * "noise_estimate = \"line_free\"\nnoise_per_pixel = true\nnoise_channels = \"1-10,95-106\"\n" *
              "noise_floor_quantile = 0.01\nchannel_range_file = \"ranges.fits\"\n"),
-        load(config_text * "upsample = \"bilinear\"\n")
+        load(config_text * "upsample = \"bilinear\"\n"),
+        load(config_text * "init_params = \"start_{region}_{run}.dat\"\n")
     end
     @test override_cfg.n_gauss == [4, 6]
     @test (override_cfg.noise_estimate, override_cfg.noise_per_pixel, override_cfg.noise_channels) ==
@@ -324,6 +325,25 @@ using Random
         wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, upsample_cfg, cand)
         @test occursin(",upsample = 'bilinear'", read(params_path, String))
         @test wrapper.rohsa_trace_config(upsample_cfg, cand)["upsample"] == "bilinear"
+        # Start grid: absent unless init_params is set; then ROHSA's init_grid and fileinit are written and the
+        # row count of the file is checked against N and the map size.
+        @test override_cfg.init_params == "" && !occursin("init_grid", text) && !occursin("fileinit", text)
+        @test !haskey(wrapper.rohsa_trace_config(override_cfg, cand), "init_params")
+        @test init_cfg.init_params == "start_{region}_{run}.dat"
+        wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, init_cfg, cand;
+                                       init_path=joinpath(dir, "start.dat"))
+        text_init = read(params_path, String)
+        @test occursin("init_grid = .true.", text_init) && occursin("fileinit = '$(joinpath(dir, "start.dat"))'", text_init)
+        @test wrapper.rohsa_trace_config(init_cfg, cand)["init_params"] == "start_{region}_{run}.dat"
+        region = (; label="r1", nx=2, ny=3)
+        start_cfg = wrapper.RohsaConfig(; (k => (k === :init_params ? joinpath(dir, "start_{region}_{run}.dat") :
+                                                 getfield(override_cfg, k)) for k in fieldnames(wrapper.RohsaConfig))...)
+        @test_throws ArgumentError wrapper.resolve_init_params(start_cfg, region, cand)  # no such file
+        start_file = joinpath(dir, "start_r1_rohsa_n6.dat")
+        write(start_file, "# header\n" * join(("0 0 1 2 3" for _ in 1:36), "\n") * "\n")
+        @test wrapper.resolve_init_params(start_cfg, region, cand) == start_file
+        @test_throws ArgumentError wrapper.resolve_init_params(start_cfg, (; label="r1", nx=2, ny=4), cand)  # wrong size
+        @test wrapper.resolve_init_params(override_cfg, region, cand) == ""
         # Live channel range file: emitted only when given.
         @test !occursin("filename_range", text)
         wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, override_cfg, cand;

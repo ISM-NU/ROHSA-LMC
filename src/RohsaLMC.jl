@@ -16,6 +16,7 @@ using Statistics
 
 include("rohsa_diagnostics.jl")   # standard library only; defines skewness used below
 include("rohsa.jl")
+include("rohsa_init.jl")
 include("rohsa_layers.jl")
 include("derotate.jl")
 
@@ -23,6 +24,7 @@ export HI_COLUMN_DENSITY_FACTOR, DOPPLER_TEMPERATURE_FACTOR
 export read_rohsa_parameters, read_rohsa_checkpoint, reconstruct_rohsa_components
 export doppler_temperature_k, fwhm_doppler_temperature, rohsa_component_rows, rohsa_fit_metrics
 export write_rohsa_decomposition_products
+export write_rohsa_start, upsample_rohsa_parameters, rohsa_channel_map
 export ROHSA_LAYER_NAMES, ROHSA_PHASE_NAMES, velocity_layer_weights, reference_centroid_channels
 export build_layer_cubes, gaussian_phase_weights, build_phase_cubes
 export derotation_offset_grid, derotate_cube, blank_footprint, derotated_header, noise_sigma_map, fill_padding!

@@ -20,6 +20,7 @@ const TEST_FILES = [
     ("rohsa_checkpoint.jl", true),
     ("rohsa_trace.jl", false),
     ("rohsa_upsample.jl", false),
+    ("rohsa_init.jl", false),
     ("rohsa_build_pin.jl", false),
     ("rohsa_live_range.jl", true),
     ("rohsa_noise.jl", true),
