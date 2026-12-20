@@ -125,7 +125,8 @@ const OPTIONAL_ROHSA_OPTIONS = Dict(
     # Start the fit from a given parameter grid instead of ROHSA's coarse-to-fine descent: ROHSA's own
     # `init_grid` / `fileinit`, which runs only the full-resolution level (maxiter evaluations) from the grid. The
     # file is in ROHSA's output format (write_rohsa_start writes it from a parameter cube; a previous run's .dat
-    # works as it is) and must match the region's map size and N. "{region}" and "{run}" in the path stand for the
+    # works too: ROHSA cannot read its comment header, so the wrapper stages a rows-only copy, stage_rohsa_start)
+    # and must match the region's map size and N. "{region}" and "{run}" in the path stand for the
     # region and run label. Empty = no start grid (default). Emitted only when set.
     "init-params" => "",
     # Per-pixel noise for ROHSA (2D FITS, crop-sized, Julia x-y order). Empty = one level from the cube

@@ -11,6 +11,25 @@
 using Printf
 
 """
+    stage_rohsa_start(path, dir; name = "start.dat") -> path
+
+The start file ROHSA can read. ROHSA's `read_output` (`init_grid`) takes every line of `fileinit` as a parameter row,
+so the comment header that ROHSA writes at the top of its own output (`save_process`) stops it with a read error.
+A file of rows only is returned as it is; otherwise its rows are copied, unchanged, to `joinpath(dir, name)` and that
+path is returned, so the `.dat` of any earlier run works as a start.
+"""
+function stage_rohsa_start(path::AbstractString, dir::AbstractString; name::AbstractString = "start.dat")
+    lines = readlines(path)
+    is_row(l) = !isempty(strip(l)) && !startswith(strip(l), "#")
+    all(is_row, lines) && return path
+    out = joinpath(dir, name)
+    abspath(out) == abspath(path) && throw(ArgumentError("staged start would overwrite its source: $path"))
+    mkpath(dir)
+    open(io -> foreach(l -> println(io, l), filter(is_row, lines)), out, "w")
+    return out
+end
+
+"""
     write_rohsa_start(path, params) -> path
 
 Write `params` (3N, nx, ny; centres zero-based channels, as `read_rohsa_parameters` returns them) as a ROHSA start

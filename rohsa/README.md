@@ -126,7 +126,9 @@ the output unchanged, and the key is written to the namelist only for `"bilinear
 `init_params` in `[rohsa]` (a path, empty by default): start the fit from a given parameter grid instead of
 ROHSA's coarse-to-fine descent. This is ROHSA's own `init_grid` / `fileinit` option: the descent is skipped and
 only the full-resolution level runs, from the grid, for `maxiter` evaluations. The file has ROHSA's output format
-(rows `y x A mean sigma`, 0-based pixels, `mean` counted from channel 1; the `.dat` of an earlier run works as it is),
+(rows `y x A mean sigma`, 0-based pixels, `mean` counted from channel 1). ROHSA reads every line as a row, so the
+comment header of its own output stops it; the wrapper therefore stages a rows-only copy (`stage_rohsa_start`) in the
+region folder when the file has comment lines, and the `.dat` of an earlier run can be given as it is. The file has
 one row per Gaussian per pixel, so N and the map size must match the run; the wrapper checks the row count. `{region}`
 and `{run}` in the path stand for the region and run label. Written to the namelist only when set.
 
