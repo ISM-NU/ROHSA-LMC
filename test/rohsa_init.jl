@@ -20,6 +20,13 @@ const IN = InitUnderTest
         @test first[1:2] == ["0", "0"] && parse(Float64, first[4]) == p[2, 1, 1] + 1
         @test split(readlines(f)[3])[1:2] == ["0", "1"]                # y outer, x inner, Gaussians innermost
         @test_throws ArgumentError IN.write_rohsa_start(joinpath(dir, "bad.dat"), fill(NaN, 3, 2, 2))
+        # stage_rohsa_start: a rows-only file is used as it is; comment and blank lines are dropped into a copy.
+        @test IN.stage_rohsa_start(f, joinpath(dir, "st")) == f
+        hdr = joinpath(dir, "with_header.dat")
+        write(hdr, " # \n # i, j, A, mean, sigma\n" * read(f, String) * "\n")
+        s = IN.stage_rohsa_start(hdr, joinpath(dir, "st"); name = "s.dat")
+        @test s == joinpath(dir, "st", "s.dat") && readlines(s) == readlines(f)
+        @test IN.read_rohsa_parameters(s, 2, 5, 4) ≈ p rtol = 1e-15
     end
 
     # A field linear in x and y sampled at the cell centres of a coarse and of a fine grid: the interior of the
@@ -84,7 +91,7 @@ end
                 write(io, cube)
             end
 
-            function fit(name, extra; maxiter=500)
+            function fit(name, extra; maxiter=500, check=true)
                 out = joinpath(dir, name)
                 mkpath(out)
                 params = joinpath(out, "parameters.txt")
@@ -120,7 +127,8 @@ end
                     /
                 """)
                 cmd = addenv(Cmd(`$(joinpath(build, "ROHSA")) $params`; dir=out), "OMP_NUM_THREADS" => "2")
-                @test success(pipeline(cmd; stdout=joinpath(out, "stdout.log"), stderr=joinpath(out, "stderr.log")))
+                ok = success(pipeline(cmd; stdout=joinpath(out, "stdout.log"), stderr=joinpath(out, "stderr.log")))
+                check ? (@test ok) : (@test !ok)
                 return out
             end
 
@@ -165,6 +173,14 @@ end
                 isapprox(x0[base_i+1:base_i+3], p0[3g-2:3g, x+1, y+1] .+ [0.0, 1.0, 0.0]; rtol=1e-12, atol=1e-12)
             end
             @test ok
+
+            # ROHSA's own output, comment header included, cannot be a start as it is (read_output takes every line as
+            # a row); staged by stage_rohsa_start it starts the run exactly as write_rohsa_start's file does.
+            raw = fit("raw_header", ",init_grid = .true.\n,fileinit = '$(joinpath(base, "out.dat"))'"; check = false)
+            @test !isfile(joinpath(raw, "out.dat"))
+            staged = IN.stage_rohsa_start(joinpath(base, "out.dat"), joinpath(dir, "stage"))
+            st = fit("staged", ",init_grid = .true.\n,fileinit = '$staged'")
+            @test read_trace(joinpath(st, "tr_y$(ny)x$(nx).trace"))[2][1] ≈ xs[1] rtol = 1e-14
 
             # A different start is used and costs more at the start, then descends below it.
             shifted = copy(p0)

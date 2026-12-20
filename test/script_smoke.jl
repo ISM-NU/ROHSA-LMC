@@ -341,7 +341,12 @@ using Random
         @test_throws ArgumentError wrapper.resolve_init_params(start_cfg, region, cand)  # no such file
         start_file = joinpath(dir, "start_r1_rohsa_n6.dat")
         write(start_file, "# header\n" * join(("0 0 1 2 3" for _ in 1:36), "\n") * "\n")
-        @test wrapper.resolve_init_params(start_cfg, region, cand) == start_file
+        # A header (ROHSA's own output has one) is staged away: ROHSA would read it as a row and stop.
+        staged = wrapper.resolve_init_params(start_cfg, region, cand; stage_dir=joinpath(dir, "stage"))
+        @test staged == joinpath(dir, "stage", "rohsa_n6_start.dat")
+        @test readlines(staged) == fill("0 0 1 2 3", 36)
+        write(start_file, join(("0 0 1 2 3" for _ in 1:36), "\n") * "\n")
+        @test wrapper.resolve_init_params(start_cfg, region, cand; stage_dir=joinpath(dir, "stage")) == start_file
         @test_throws ArgumentError wrapper.resolve_init_params(start_cfg, (; label="r1", nx=2, ny=4), cand)  # wrong size
         @test wrapper.resolve_init_params(override_cfg, region, cand) == ""
         # Live channel range file: emitted only when given.

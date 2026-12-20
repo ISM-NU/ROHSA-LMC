@@ -43,8 +43,9 @@ end
 
 # The start grid of a run (config option init_params): the path with "{region}" and "{run}" filled in, or "" without
 # one. A grid of the wrong size would make ROHSA stop on a read error far from the cause, so the row count is checked
-# here: one row per Gaussian per pixel.
-function resolve_init_params(cfg::RohsaConfig, region, cand::RohsaCandidate)
+# here: one row per Gaussian per pixel. ROHSA reads every line of the file as a row, so a file with comment lines (the
+# header of ROHSA's own output) is staged as a rows-only copy in stage_dir (stage_rohsa_start) and that path returned.
+function resolve_init_params(cfg::RohsaConfig, region, cand::RohsaCandidate; stage_dir::AbstractString = "")
     isempty(cfg.init_params) && return ""
     path = replace(cfg.init_params, "{region}" => region.label, "{run}" => rohsa_run_label(cand))
     isfile(path) || throw(ArgumentError("init_params file not found: $path"))
@@ -52,7 +53,8 @@ function resolve_init_params(cfg::RohsaConfig, region, cand::RohsaCandidate)
     expected = cand.n_gauss * region.nx * region.ny
     rows == expected ||
         throw(ArgumentError("init_params $path has $rows rows; N = $(cand.n_gauss) on $(region.nx) x $(region.ny) needs $expected"))
-    return path
+    return stage_rohsa_start(path, isempty(stage_dir) ? dirname(abspath(path)) : stage_dir;
+                             name = "$(rohsa_run_label(cand))_start.dat")
 end
 
 function run_rohsa_decomposition_stage!(region_dir, region, region_products, cfg::RohsaConfig, cand::RohsaCandidate,
@@ -67,7 +69,7 @@ function run_rohsa_decomposition_stage!(region_dir, region, region_products, cfg
     timeout_path = joinpath(region_dir, timeout_name)
     # Parameter files are regenerated on every attempt so trace files always
     # capture the current TOML options, even when a fitted output is reused.
-    init_path = resolve_init_params(cfg, region, cand)
+    init_path = resolve_init_params(cfg, region, cand; stage_dir=region_dir)
     write_rohsa_parameters(params_path, region_products.rohsa_input_path, region_products.rms_path,
                            rohsa_out, timeout_path, cfg, cand; range_path=region_products.range_path, init_path)
     status = run_rohsa(rohsa_bin, params_path, rohsa_out, cfg.reuse)
