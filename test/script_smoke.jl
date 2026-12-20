@@ -22,7 +22,7 @@ using Random
     @test wrapper.upstream_rohsa_source_dir() == normpath(joinpath(@__DIR__, "..", "rohsa", "upstream", "ROHSA"))
     @test wrapper.upstream_rohsa_binary() == joinpath(wrapper.upstream_rohsa_source_dir(), "src", "ROHSA")
 
-    override_cfg, no_adjoint_cfg, budget_cfg, noise_cfg, upsample_cfg, init_cfg = mktempdir() do dir
+    override_cfg, no_adjoint_cfg, budget_cfg, noise_cfg, upsample_cfg, init_cfg, stop_cfg = mktempdir() do dir
         config_text = """
         [input]
         input = "data/exp_raw/component.fits"
@@ -76,7 +76,8 @@ using Random
         load(skip_text * "noise_estimate = \"line_free\"\nnoise_per_pixel = true\nnoise_channels = \"1-10,95-106\"\n" *
              "noise_floor_quantile = 0.01\nchannel_range_file = \"ranges.fits\"\n"),
         load(config_text * "upsample = \"bilinear\"\n"),
-        load(config_text * "init_params = \"start_{region}_{run}.dat\"\n")
+        load(config_text * "init_params = \"start_{region}_{run}.dat\"\n"),
+        load(config_text * "strict_stop = true\ngrad_log = true\n")
     end
     @test override_cfg.n_gauss == [4, 6]
     @test (override_cfg.noise_estimate, override_cfg.noise_per_pixel, override_cfg.noise_channels) ==
@@ -335,6 +336,13 @@ using Random
         text_init = read(params_path, String)
         @test occursin("init_grid = .true.", text_init) && occursin("fileinit = '$(joinpath(dir, "start.dat"))'", text_init)
         @test wrapper.rohsa_trace_config(init_cfg, cand)["init_params"] == "start_{region}_{run}.dat"
+        # Stop study: strict_stop and grad_log are off and absent by default; on, both are written and recorded.
+        @test !override_cfg.strict_stop && !override_cfg.grad_log && !occursin("strict_stop", text) && !occursin("grad_log", text)
+        @test stop_cfg.strict_stop && stop_cfg.grad_log
+        wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, stop_cfg, cand)
+        text_stop = read(params_path, String)
+        @test occursin(",strict_stop = .true.", text_stop) && occursin(",grad_log = .true.", text_stop)
+        @test wrapper.rohsa_trace_config(stop_cfg, cand)["strict_stop"] && wrapper.rohsa_trace_config(stop_cfg, cand)["grad_log"]
         region = (; label="r1", nx=2, ny=3)
         start_cfg = wrapper.RohsaConfig(; (k => (k === :init_params ? joinpath(dir, "start_{region}_{run}.dat") :
                                                  getfield(override_cfg, k)) for k in fieldnames(wrapper.RohsaConfig))...)

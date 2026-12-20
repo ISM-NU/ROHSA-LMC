@@ -4,7 +4,7 @@ module mod_inout
   use mod_constants
   use mod_convert
   use mod_array, only: regul_grad_adjoint, maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, &
-       trace_prefix, strict_stop, strict_stop_spec, upsample
+       trace_prefix, strict_stop, strict_stop_spec, upsample, grad_log
   
   implicit none
   
@@ -52,7 +52,7 @@ contains
          sig_init, lb_sig_init, ub_sig_init, lb_sig, ub_sig, init_option, maxiter_init, maxiter, m, noise, regul, &
          descent, lstd, ustd, iprint, iprint_init, save_grid, lym, init_grid, fileinit, init_spec, regul_grad_adjoint, &
          maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, trace_prefix, strict_stop, &
-         strict_stop_spec, upsample
+         strict_stop_spec, upsample, grad_log
     
     open(unit=11, file=filename_parameters, status="old", iostat=ios)
     if (ios /= 0) stop "opening file error"

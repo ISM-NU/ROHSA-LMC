@@ -152,7 +152,7 @@ contains
     real(xp), dimension(:), allocatable  :: g, wa
     logical :: ckpt_done(size(checkpoint_at))
     integer :: tu
-    logical :: tracing, traced_start
+    logical :: tracing, traced_start, logged_start
     
     !     Allocate dynamic arrays
     allocate(nbd(n), g(n))
@@ -170,6 +170,7 @@ contains
     end if
     tracing = .false.
     traced_start = .false.
+    logged_start = .false.
     if (len_trim(trace_prefix) > 0) call trace_open(tu, tracing, n, n_gauss, dim_y, dim_x)
 
     ! Init nbd
@@ -194,6 +195,11 @@ contains
              call f_g_cube_fast(f, g, cube, x, dim_v, dim_y, dim_x, n_gauss, kernel, lambda_amp, lambda_mu, lambda_sig, &
                   lambda_var_amp, lambda_var_mu, lambda_var_sig, std_map)
           end if
+          if (grad_log .and. .not. logged_start) then
+             ! The start point, before any step (iter 0, evals 1).
+             call grad_log_line(x, g, lb, ub, n, n_gauss, 0, 1, f)
+             logged_start = .true.
+          end if
           if (tracing .and. .not. traced_start) then
              ! The start point (the coarser level's solution, or the user's init), before any step.
              write(tu) 0_8, 1_8, 0_8, 0_8, 0_8, 0_8, f, -1._xp, 0._xp, x(1:n)
@@ -205,6 +211,7 @@ contains
                int(isave(39),8), int(isave(26),8), f, dsave(13), dsave(14), x(1:n)
           if (ckpt_level_active .and. len_trim(checkpoint_prefix) > 0) &
                call write_checkpoints(x, n, n_gauss, dim_y, dim_x, f, isave(30), isave(34), dsave(13), ckpt_done)
+          if (grad_log) call grad_log_line(x, g, lb, ub, n, n_gauss, isave(30), isave(34), f)
           !        1) Terminate if the total number of f and g evaluations
           !             exceeds maxiter.
           if (isave(34) .ge. maxiter) &
@@ -227,6 +234,41 @@ contains
     deallocate(iwa)
     deallocate(wa)
   end subroutine minimize
+
+  ! Gradient log (mod_array grad_log): one line per accepted iterate. x is in update()'s ravel order (3*n_gauss
+  ! fastest: amplitude, centre, width of each Gaussian; then y, then x; then the n_gauss b_params). Projected
+  ! component as L-BFGS-B's projgr for bounded variables: a negative gradient is clipped to x - u, a positive one
+  ! to x - l.
+  subroutine grad_log_line(x, g, lb, ub, n, n_gauss, iter, evals, f)
+    implicit none
+    integer, intent(in) :: n, n_gauss, iter, evals
+    real(xp), intent(in) :: x(:), g(:), lb(:), ub(:)
+    real(xp), intent(in) :: f
+    real(xp) :: s2(4), p2(4), pinf(4), gi
+    integer :: i, k
+
+    s2 = 0._xp
+    p2 = 0._xp
+    pinf = 0._xp
+    do i = 1, n
+       if (i > n - n_gauss) then
+          k = 4
+       else
+          k = mod(i - 1, 3) + 1
+       end if
+       gi = g(i)
+       if (gi < 0._xp) then
+          gi = max(x(i) - ub(i), gi)
+       else
+          gi = min(x(i) - lb(i), gi)
+       end if
+       s2(k) = s2(k) + g(i)**2
+       p2(k) = p2(k) + gi**2
+       pinf(k) = max(pinf(k), abs(gi))
+    end do
+    write(*,'(a,i0,a,i0,a,es22.15,a,4es11.4,a,4es11.4,a,4es11.4)') " gradlog iter=", iter, " evals=", evals, &
+         " f=", f, " g2=", sqrt(s2), " pg2=", sqrt(p2), " pginf=", pinf
+  end subroutine grad_log_line
 
   ! Optimiser trace (mod_array trace_prefix). File layout (stream, native endian): header int64 n_gauss, dim_y,
   ! dim_x, n; then records of int64 iter, evals, line-search evals of this iterate, free variables, active

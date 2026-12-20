@@ -54,7 +54,9 @@ only. 0017 is local only: `upsample = 'bilinear'` starts each level of the hiera
 descent from a cell-centred bilinear interpolation of the coarser level's parameters
 instead of the 2 x 2 copy (`go_up_level_bilinear`). The default `'replicate'` is the
 original copy and leaves the output byte-identical; any other value stops the run (test:
-`test/rohsa_upsample.jl`). Applying all seventeen gives
+`test/rohsa_upsample.jl`). 0018 is local only: `grad_log` prints the cost and the gradient norms of the
+amplitude, centre, width and mean-width blocks at every accepted iterate of a regularised level, for studies of
+where a fit stops; off by default, output unchanged (test: `test/rohsa_trace.jl`). Applying all eighteen gives
 `rohsa/upstream/ROHSA` exactly; `scripts/check_rohsa_patches.sh` checks that
 and runs in CI.
 

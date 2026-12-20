@@ -63,6 +63,8 @@ const ROHSA_CONFIG_KEYS = Dict(
     "save_grid" => "save-grid",
     "upsample" => "upsample",
     "init_params" => "init-params",
+    "strict_stop" => "strict-stop",
+    "grad_log" => "grad-log",
 )
 
 const ROHSA_AUTO_CONFIG_KEYS = Dict(
@@ -129,6 +131,13 @@ const OPTIONAL_ROHSA_OPTIONS = Dict(
     # and must match the region's map size and N. "{region}" and "{run}" in the path stand for the
     # region and run label. Empty = no start grid (default). Emitted only when set.
     "init-params" => "",
+    # Stop study (patch 0016 strict_stop, 0018 grad_log): "true" runs the regularised levels past L-BFGS-B's
+    # cost-change and projected-gradient tests (factr = pgtol = 0), so they stop only on maxiter, ROHSA's own
+    # projected-gradient test, a failed line search or a step that no longer lowers the cost; "grad-log" prints one
+    # "gradlog" line per accepted iterate with the gradient norms of the amplitude, centre, width and mean-width
+    # blocks. Both off by default and emitted only when true, so older binaries still read the namelist.
+    "strict-stop" => "false",
+    "grad-log" => "false",
     # Per-pixel noise for ROHSA (2D FITS, crop-sized, Julia x-y order). Empty = one level from the cube
     # (robust_channel_difference_noise). Pixels with NaN or <= 0 are written as 0, which ROHSA skips in the data
     # term at the full-resolution level (their parameters follow the smoothing term): used for held-out blocks.
@@ -287,6 +296,8 @@ Base.@kwdef struct RohsaConfig
     checkpoint_at::Vector{Int}
     upsample::String  # "replicate" or "bilinear"
     init_params::String  # "": ROHSA's own descent; else the path of a start grid (see OPTIONAL_ROHSA_OPTIONS)
+    strict_stop::Bool
+    grad_log::Bool
     m::Int
     noise::Bool
     regul::Bool
@@ -385,6 +396,8 @@ function RohsaConfig(o::Dict{String, String})
         checkpoint_at=parse_checkpoint_at(o["checkpoint-at"]),
         upsample=parse_upsample(o["upsample"]),
         init_params=o["init-params"],
+        strict_stop=getflag("strict-stop"),
+        grad_log=getflag("grad-log"),
         m=getint("m"),
         noise=getflag("rohsa-noise"),
         regul=getflag("regul"),
@@ -487,6 +500,8 @@ function write_rohsa_parameters(path, input_path, rms_path, out_path, timeout_pa
         isempty(range_path) || println(io, "    ,filename_range = '$(abspath(range_path))'")
         cfg.maxiter_last > 0 && println(io, "    ,maxiter_last = $(cfg.maxiter_last)")
         cfg.upsample == "replicate" || println(io, "    ,upsample = '$(cfg.upsample)'")
+        cfg.strict_stop && println(io, "    ,strict_stop = .true.")
+        cfg.grad_log && println(io, "    ,grad_log = .true.")
         # Start grid (init_params): ROHSA skips the descent and fits only the full-resolution level from it.
         isempty(init_path) || println(io, "    ,init_grid = .true.\n    ,fileinit = '$(abspath(init_path))'")
         if !isempty(cfg.checkpoint_at)
@@ -531,5 +546,7 @@ function rohsa_trace_config(cfg::RohsaConfig, cand::RohsaCandidate)
     # Only when not the default, so the trace of a default run is unchanged.
     cfg.upsample == "replicate" || (trace["upsample"] = cfg.upsample)
     isempty(cfg.init_params) || (trace["init_params"] = cfg.init_params)
+    cfg.strict_stop && (trace["strict_stop"] = true)
+    cfg.grad_log && (trace["grad_log"] = true)
     return trace
 end
