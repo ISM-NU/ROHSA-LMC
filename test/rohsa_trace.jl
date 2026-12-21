@@ -120,6 +120,38 @@ using Random
             spec_evals(path) = sum(parse(Int, match(r"evals=(\d+)", l)[1]) for l in eachline(joinpath(path, "stdout.log"))
                                    if occursin(r"lbfgsb_stop n=\d+ ", l) && parse(Int, match(r"n=(\d+)", l)[1]) <= 3ng)
             @test spec_evals(specstrict) >= spec_evals(plain)
+
+            # grad_log (patch 0018): printing the gradient norms leaves the fit unchanged, logs the start point and
+            # every accepted iterate of each level, and the largest projected component over the four blocks
+            # (amplitude, centre, width, mean width) is L-BFGS-B's projected gradient, which the trace records.
+            logged = fit("logged", ",grad_log = .true.\n,trace_prefix = '$(joinpath(dir, "logged", "tr"))'")
+            @test read(joinpath(plain, "out.dat")) == read(joinpath(logged, "out.dat"))
+            @test !occursin("gradlog", read(joinpath(plain, "stdout.log"), String))
+            num = r"[-+0-9.Ee]+"
+            lines = [l for l in eachline(joinpath(logged, "stdout.log")) if occursin("gradlog iter=", l)]
+            starts = findall(l -> occursin("gradlog iter=0 ", l), lines)
+            @test length(starts) == 3  # levels 2 x 2, 4 x 4 and 8 x 8
+            last_level = lines[starts[end]:end]
+            vals(l, key) = parse.(Float64, [m.match for m in eachmatch(num, split(split(l, key)[2], "=")[1])][1:4])
+            pg = [maximum(vals(l, "pginf=")) for l in last_level]
+            io = open(joinpath(logged, "tr_y8x8.trace"))
+            n = [read(io, Int64) for _ in 1:4][4]
+            tr_f, tr_pg = Float64[], Float64[]
+            while !eof(io)
+                _ = [read(io, Int64) for _ in 1:6]
+                fpg = [read(io, Float64) for _ in 1:3]
+                push!(tr_f, fpg[1]); push!(tr_pg, fpg[2])
+                skip(io, 8n)
+            end
+            close(io)
+            @test length(last_level) == length(tr_f)
+            @test all(isapprox.(pg[2:end], tr_pg[2:end]; rtol=2e-4))  # the trace's start record has no projg
+            @test all(isapprox.([parse(Float64, match(r"f= *([-+0-9.Ee]+)", l)[1]) for l in last_level], tr_f; rtol=1e-14))
+            # Each projected block norm is at most the raw one, and the 2-norm at least the largest component.
+            for l in last_level
+                g2, p2, pinf = vals(l, "g2="), vals(l, "pg2="), vals(l, "pginf=")
+                @test all(p2 .<= g2 .* (1 + 1e-3)) && all(pinf .<= p2 .* (1 + 1e-3))
+            end
         end
     end
 end

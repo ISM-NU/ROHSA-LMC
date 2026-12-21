@@ -43,6 +43,11 @@ module mod_array
   !! level 0), so the initialisation is fitted to a stationary point instead of stopping where the cost change
   !! first falls below factr * machine epsilon. Off by default.
   logical, public :: strict_stop_spec = .false.
+  !! grad_log: every accepted iterate of a regularised level prints one line "gradlog iter= evals= f=" with the
+  !! 2-norm of the raw gradient, the 2-norm and the largest component of the projected gradient (clipped to the
+  !! distance to the bounds, as L-BFGS-B's projgr), each for the amplitude, centre and width blocks and for the
+  !! shared mean widths (b_params). For studies of where a fit stops; off by default, output unchanged.
+  logical, public :: grad_log = .false.
 
   !! Parameter upsampling between levels of the hierarchical descent (go_up_level in mod_functions). 'replicate'
   !! (default, the original behaviour) copies each parent pixel into its 2 x 2 children. 'bilinear' starts the next

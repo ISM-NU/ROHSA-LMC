@@ -132,6 +132,14 @@ region folder when the file has comment lines, and the `.dat` of an earlier run 
 one row per Gaussian per pixel, so N and the map size must match the run; the wrapper checks the row count. `{region}`
 and `{run}` in the path stand for the region and run label. Written to the namelist only when set.
 
+`strict_stop` and `grad_log` in `[rohsa]` (both `false` by default): for studies of where a fit stops.
+`strict_stop = true` runs the regularised levels past L-BFGS-B's cost-change and projected-gradient tests
+(patch 0016), so a level stops only on `maxiter`, ROHSA's own projected-gradient test, a failed line search or a step
+that no longer lowers the cost. `grad_log = true` (patch 0018) prints a `gradlog` line per accepted iterate (and the
+start point) with the cost and the gradient norms of the amplitude, centre, width and mean-width blocks: the raw
+2-norm, and the 2-norm and largest component of the projected gradient. With `init_params` set to a fit's own output
+the two restart that fit and run it on. Written to the namelist only when true.
+
 In Julia (`using RohsaLMC`), parameters are a `(3N, nx, ny)` array as `read_rohsa_parameters` returns it (amplitude,
 centre, width per Gaussian; centres zero-based channels, widths in channels):
 
