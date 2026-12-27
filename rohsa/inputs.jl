@@ -14,9 +14,9 @@ Base.@kwdef struct InputRegion
     y_stride::Int = 1
 end
 
-function region_from_options(input::AbstractString, image_nx::Int, image_ny::Int, opts)
-    crop_size = parse(Int, opts["crop-size"])
-    spatial_stride = parse(Int, opts["spatial-stride"])
+function region_from_config(cfg, image_nx::Int, image_ny::Int)
+    crop_size = cfg.crop_size
+    spatial_stride = cfg.spatial_stride
     spatial_stride >= 1 ||
         throw(ArgumentError("--spatial-stride must be >= 1, got $spatial_stride"))
     if crop_size <= 0
@@ -39,8 +39,8 @@ function region_from_options(input::AbstractString, image_nx::Int, image_ny::Int
 
     crop_size <= min(image_nx, image_ny) ||
         throw(ArgumentError("--crop-size must fit inside input image dimensions ($image_nx, $image_ny)"))
-    x0 = parse(Int, opts["crop-x0"])
-    y0 = parse(Int, opts["crop-y0"])
+    x0 = cfg.crop_x0
+    y0 = cfg.crop_y0
     1 <= x0 <= image_nx - crop_size + 1 ||
         throw(ArgumentError("--crop-x0=$x0 does not fit crop size $crop_size inside image width $image_nx"))
     1 <= y0 <= image_ny - crop_size + 1 ||
@@ -60,16 +60,18 @@ function region_from_options(input::AbstractString, image_nx::Int, image_ny::Int
     )
 end
 
-function maybe_reused_region(output_dir::AbstractString, opts, image_nx::Int, image_ny::Int)
-    manifest_path = joinpath(output_dir, "manifest.toml")
-    region_path = joinpath(output_dir, "region_selection.csv")
+function maybe_reused_region(cfg, image_nx::Int, image_ny::Int)
+    manifest_path = joinpath(cfg.output_dir, "manifest.toml")
+    region_path = joinpath(cfg.output_dir, "region_selection.csv")
     (isfile(manifest_path) && isfile(region_path)) || return nothing
     manifest = TOML.parsefile(manifest_path)
     old_opts = get(manifest, "options", Dict{String, Any}())
     # Only reuse a previous region when the geometry-defining options match.
     # ROHSA parameters may change without changing the input selection.
-    for key in ("input", "crop-size", "crop-x0", "crop-y0", "spatial-stride")
-        string(get(old_opts, key, "")) == string(opts[key]) || return nothing
+    geometry = ("input" => cfg.input, "crop-size" => cfg.crop_size, "crop-x0" => cfg.crop_x0,
+                "crop-y0" => cfg.crop_y0, "spatial-stride" => cfg.spatial_stride)
+    for (key, value) in geometry
+        string(get(old_opts, key, "")) == string(value) || return nothing
     end
     lines = readlines(region_path)
     length(lines) >= 2 || return nothing
@@ -86,18 +88,18 @@ function maybe_reused_region(output_dir::AbstractString, opts, image_nx::Int, im
         ny=parse(Int, parts[col("ny")]),
         source_nx=parse(Int, parts[col("nx")]),
         source_ny=parse(Int, parts[col("ny")]),
-        x_stride=parse(Int, opts["spatial-stride"]),
-        y_stride=parse(Int, opts["spatial-stride"]),
+        x_stride=cfg.spatial_stride,
+        y_stride=cfg.spatial_stride,
     )
     region.x0 + (region.nx - 1) * region.x_stride <= image_nx || return nothing
     region.y0 + (region.ny - 1) * region.y_stride <= image_ny || return nothing
     return region
 end
 
-function select_input_regions(input::AbstractString, image_nx::Int, image_ny::Int, opts; reuse::Bool)
-    reused = reuse ? maybe_reused_region(opts["output-dir"], opts, image_nx, image_ny) : nothing
+function select_input_regions(cfg, image_nx::Int, image_ny::Int)
+    reused = cfg.reuse ? maybe_reused_region(cfg, image_nx, image_ny) : nothing
     reused !== nothing && return [reused]
-    return [region_from_options(input, image_nx, image_ny, opts)]
+    return [region_from_config(cfg, image_nx, image_ny)]
 end
 
 function update_region_header!(header, region::InputRegion)
@@ -309,6 +311,145 @@ function write_streamed_cube_dat(input::AbstractString, dat_path::AbstractString
     return dat_path
 end
 
+# Channel list for `noise_channels`, e.g. "1-10,95-106" (1-based, inclusive). Empty string -> nothing.
+function parse_channel_ranges(spec::AbstractString, nv::Int)
+    isempty(strip(spec)) && return nothing
+    ch = Int[]
+    for part in split(spec, ',')
+        p = strip(part)
+        isempty(p) && continue
+        a, b = occursin('-', p) ? parse.(Int, split(p, '-'; limit=2)) : (parse(Int, p), parse(Int, p))
+        (1 <= a <= b <= nv) || throw(ArgumentError("noise_channels `$spec`: range $p outside 1:$nv"))
+        append!(ch, a:b)
+    end
+    return sort!(unique!(ch))
+end
+
+# Variance mean of a map with gaps (NaN) over a box of `w` x `w` pixels; boxes with less than 20 % valid pixels stay
+# NaN. Used to smooth the per-pixel noise map and to fill pixels with too few line-free voxels.
+function box_variance_mean(sig::AbstractMatrix{<:Real}, w::Int)
+    nx, ny = size(sig)
+    ok = isfinite.(sig) .& (sig .> 0)
+    v = zeros(Float64, nx + 1, ny + 1)
+    c = zeros(Float64, nx + 1, ny + 1)
+    for y in 1:ny, x in 1:nx
+        v[x + 1, y + 1] = (ok[x, y] ? Float64(sig[x, y])^2 : 0.0) + v[x, y + 1] + v[x + 1, y] - v[x, y]
+        c[x + 1, y + 1] = (ok[x, y] ? 1.0 : 0.0) + c[x, y + 1] + c[x + 1, y] - c[x, y]
+    end
+    h = w ÷ 2
+    out = fill(NaN, nx, ny)
+    for y in 1:ny, x in 1:nx
+        x0, x1, y0, y1 = max(x - h, 1), min(x + h, nx), max(y - h, 1), min(y + h, ny)
+        n = c[x1 + 1, y1 + 1] - c[x0, y1 + 1] - c[x1 + 1, y0] + c[x0, y0]
+        n >= 0.2 * (x1 - x0 + 1) * (y1 - y0 + 1) || continue
+        # The box sum is a difference of large running sums: on a 2048^2 map it can round to a tiny negative number
+        # (a DomainError in sqrt) or to 0, which would be written as "no data term". Leave such boxes empty.
+        s = (v[x1 + 1, y1 + 1] - v[x0, y1 + 1] - v[x1 + 1, y0] + v[x0, y0]) / n
+        s > 0 || continue
+        out[x, y] = sqrt(s)
+    end
+    return out
+end
+
+"""
+    line_free_noise_map(cube; channels=nothing, k=3.0, width=5, dilate=3, min_count=8, smooth_px=9)
+
+Per-pixel noise per channel (robust std) from the voxels without line emission, for `noise_estimate = "line_free"`.
+Returns a map in Julia x-y order.
+
+Why: `robust_channel_difference_noise` uses adjacent-channel differences over every channel. The slopes of bright
+lines raise it, and channel-to-channel correlation (resampling, Hanning smoothing) lowers it by sqrt(1 - rho1). The
+chi2 that ROHSA minimises assumes the per-channel noise, which is neither.
+
+How: a voxel carries emission if its spectrum, smoothed with a `width`-channel boxcar, departs from zero (the cubes
+are continuum-subtracted) by more than `k` times the robust spread of the smoothed spectrum on the channels without
+emission (iterated from the pixel's channel-difference level; the spread includes the channel correlation); the
+mask grows by `dilate` channels on each side. Per pixel, 1.4826 x MAD of the remaining voxels about their median
+(the median removes a baseline offset). The map is the variance mean over `smooth_px` x `smooth_px` pixels, which also
+fills pixels with fewer than `min_count` line-free voxels; pixels still empty get the map median. NaN and exact-zero
+voxels (mask fill) are never used. `channels` (1-based indices) replaces the mask by a fixed line-free channel list.
+`ranges = (first, last)` restricts every pixel to its channels first..last.
+
+Limit: the map is one level per pixel. In combined interferometer + single-dish cubes the noise can change between
+channel blocks (e.g. channels outside the interferometer band hold only the much quieter single-dish data); there the
+line-free channels are not representative of the line channels and the map is too low. Check the map before using it
+with `noise_per_pixel = true`; a per-channel weight needs a ROHSA change.
+"""
+function line_free_noise_map(cube::AbstractArray{<:Real,3}; channels=nothing, k::Real=3.0, width::Int=5,
+                             dilate::Int=3, min_count::Int=8, smooth_px::Int=9, ranges=nothing)
+    nx, ny, nv = size(cube)
+    usable(v) = isfinite(v) && v != 0
+    # ranges = (first, last) maps: only channels first[x, y]..last[x, y] are used (the reliable range of a mosaic, see
+    # reliable_channel_ranges; channels outside it can be attenuated and would bias the noise low).
+    inrange(x, y, c) = ranges === nothing || (ranges[1][x, y] <= c <= ranges[2][x, y])
+    raw = fill(NaN, nx, ny)
+    s0 = robust_channel_difference_noise(cube)  # only the fallback when no pixel has line-free voxels
+    begin
+        Threads.@threads for y in 1:ny
+            sp = zeros(Float64, nv); kp = falses(nv); vs = Float64[]; ok = falses(nv); cs = zeros(Float64, nv + 1)
+            ds = zeros(Float64, nv)
+            for x in 1:nx
+                for c in 1:nv
+                    v = cube[x, y, c]
+                    ok[c] = usable(v) && inrange(x, y, c)
+                    sp[c] = ok[c] ? Float64(v) : 0.0
+                end
+                count(ok) >= min_count || (raw[x, y] = NaN; continue)
+                if channels === nothing
+                    for c in 1:nv
+                        cs[c + 1] = cs[c] + sp[c]
+                    end
+                    h = width ÷ 2
+                    for c in 1:nv
+                        a, b = max(c - h, 1), min(c + h, nv)
+                        ds[c] = (cs[b + 1] - cs[a]) / max(count(view(ok, a:b)), 1)
+                    end
+                    # start: the pixel's adjacent-channel difference level over sqrt(width); then the threshold is
+                    # re-measured as the robust spread of the smoothed spectrum on the channels still unmasked, which
+                    # holds the channel correlation (a sigma / sqrt(width) rule clips noise peaks and biases low)
+                    empty!(vs)
+                    for c in 1:(nv - 1)
+                        ok[c] && ok[c + 1] && push!(vs, sp[c + 1] - sp[c])
+                    end
+                    length(vs) >= min_count || (raw[x, y] = NaN; continue)
+                    thr = k * median(abs.(vs .- median(vs))) / MAD_NORMAL / sqrt(2 * width)
+                    for _ in 1:8
+                        kp .= ok
+                        for c in 1:nv
+                            if ok[c] && abs(ds[c]) > thr   # departure from zero: the cubes are continuum-subtracted
+                                kp[max(c - h - dilate, 1):min(c + h + dilate, nv)] .= false
+                            end
+                        end
+                        count(kp) >= min_count || break
+                        dg = ds[kp]
+                        t2 = k * median(abs.(dg .- median(dg))) / MAD_NORMAL
+                        abs(t2 - thr) <= 0.01 * thr && break
+                        thr = t2
+                    end
+                else
+                    kp .= false
+                    kp[channels] .= true
+                    kp .&= ok
+                end
+                empty!(vs)
+                for c in 1:nv
+                    kp[c] && push!(vs, sp[c])
+                end
+                if length(vs) < min_count
+                    raw[x, y] = NaN
+                else
+                    m = median(vs)
+                    raw[x, y] = median(abs.(vs .- m)) / MAD_NORMAL
+                end
+            end
+        end
+        sm = box_variance_mean(raw, smooth_px)
+        finite = filter(isfinite, sm)
+        fillv = isempty(finite) ? (isfinite(s0) ? s0 : 1.0) : median(finite)
+        return map(v -> isfinite(v) ? v : fillv, sm)
+    end
+end
+
 function write_rms_map(rms_path::AbstractString, nx::Int, ny::Int, sigma::Real)
     open(rms_path, "w") do io
         println(io, "$(ny)\t$(nx)")
@@ -333,6 +474,179 @@ function write_rms_map(rms_path::AbstractString, sigma::AbstractMatrix{<:Real})
     return rms_path
 end
 
+"""
+    live_channel_ranges(cube) -> (first, last)
+
+Per pixel (Julia x-y order), the first and last channel (1-based) that is neither NaN nor exactly 0. A pixel with no
+such channel gets first = 1, last = 0 (an empty range). Call it on the raw cube, before smoothing and clipping
+(clipping makes zeros of negative voxels). Why: in a mosaic whose observing blocks cover different
+channel ranges, the channels outside a pixel's range can be exactly 0 (fill, not data), and beyond the survey edge the
+whole spectrum is NaN. ROHSA reads these ranges (`filename_range`) and leaves the other channels out of its data term.
+"""
+function live_channel_ranges(cube::AbstractArray{<:Real,3})
+    nx, ny, nv = size(cube)
+    first = ones(Int, nx, ny)
+    last = zeros(Int, nx, ny)
+    live(v) = isfinite(v) && v != 0
+    Threads.@threads for y in 1:ny
+        for x in 1:nx
+            a = findfirst(c -> live(cube[x, y, c]), 1:nv)
+            a === nothing && continue
+            first[x, y] = a
+            last[x, y] = findlast(c -> live(cube[x, y, c]), 1:nv)
+        end
+    end
+    return first, last
+end
+
+"""
+    attenuation_weight(cube, first, last; tile=16, smooth=5, ref=nothing, min_pairs=100) -> (w, ref)
+
+Noise of each pair of adjacent channels relative to a reference level, per `tile` x `tile` pixel tile:
+`w[tx, ty, k]` for channels k and k+1 (k = 1..nv-1).
+
+Why: in a mosaic, channels that only one of two overlapping observing blocks covers ("one-block channels", at the ends
+of the band) can be averaged with the empty block, so signal and noise are both scaled by a weight that falls smoothly
+from 1 to 0 towards the seam. Those voxels are not 0, so `live_channel_ranges` keeps them, but their amplitudes are
+wrong. The noise falls by the same factor, so noise / reference noise measures the weight.
+
+How: for each pair, 1.4826 x MAD / sqrt(2) of the differences of the two channels over the live voxels (inside each
+pixel's first..last) of the tile's pixels. Differences remove smooth emission; line slopes can only raise the
+estimate, so emission does not fake attenuation. No pooling along the band, which would smear the weight across the
+boundary between attenuated and full channels. Each pair's map is median-filtered over `smooth` x `smooth` tiles
+(NaN-aware; the weight is a smooth mosaic weight, and one tile's estimate from a few hundred differences scatters by
+about 7 %). Pairs with fewer than `min_pairs` differences in a tile are not measured; the filter fills them from the
+neighbouring tiles (a tile a seam crosses can hold few pixels of the block with the wider range, exactly where the
+weight is lowest); pairs with no measured tile within the filter box stay NaN. `ref` defaults to the mode of the
+filtered noise over all tiles and pairs (`noise_mode`): emission only raises the estimate and attenuation only lowers
+it, so the most common value is the unattenuated, emission-free noise (the median is pulled up by emission channels).
+One reference for the whole map assumes the unattenuated noise does not change much across it; check the weight map.
+"""
+function attenuation_weight(cube::AbstractArray{<:Real,3}, first::AbstractMatrix{<:Integer},
+                            last::AbstractMatrix{<:Integer}; tile::Int=16, smooth::Int=5,
+                            ref::Union{Nothing,Real}=nothing, min_pairs::Int=100)
+    nx, ny, nv = size(cube)
+    ntx, nty = cld(nx, tile), cld(ny, tile)
+    pair = fill(NaN, ntx, nty, nv - 1)
+    Threads.@threads for ty in 1:nty
+        ys = (ty - 1) * tile + 1:min(ty * tile, ny)
+        for tx in 1:ntx
+            xs = (tx - 1) * tile + 1:min(tx * tile, nx)
+            dl = [Float64[] for _ in 1:(nv - 1)]
+            for y in ys, x in xs
+                a, b = first[x, y], last[x, y]
+                for c in max(a, 1):(min(b, nv) - 1)
+                    u, v = cube[x, y, c], cube[x, y, c + 1]
+                    (isfinite(u) && isfinite(v) && u != 0 && v != 0) && push!(dl[c], Float64(v) - Float64(u))
+                end
+            end
+            for k in 1:(nv - 1)
+                d = dl[k]
+                length(d) >= min_pairs || continue
+                m = median!(d)
+                d .= abs.(d .- m)
+                pair[tx, ty, k] = 1.4826 * median!(d) / sqrt(2)
+            end
+        end
+    end
+    sm = similar(pair)
+    hs = smooth ÷ 2
+    Threads.@threads for k in 1:(nv - 1)
+        vals = Float64[]
+        for ty in 1:nty, tx in 1:ntx
+            empty!(vals)
+            for j in max(ty - hs, 1):min(ty + hs, nty), i in max(tx - hs, 1):min(tx + hs, ntx)
+                v = pair[i, j, k]
+                isfinite(v) && push!(vals, v)
+            end
+            sm[tx, ty, k] = isempty(vals) ? NaN : median!(vals)   # also fills unmeasured tiles
+        end
+    end
+    r = ref === nothing ? noise_mode(filter(isfinite, sm)) : Float64(ref)
+    return sm ./ r, r
+end
+
+# Most common value of positive numbers: peak of the histogram of log10 values (0.005 dex bins between the 1st and 99th
+# percentiles, smoothed over 9 bins).
+function noise_mode(v::AbstractVector{<:Real})
+    lv = log10.(filter(>(0), v))
+    isempty(lv) && return NaN
+    lo, hi = quantile(lv, 0.01), quantile(lv, 0.99)
+    hi > lo || return 10^median(lv)
+    nb = max(10, ceil(Int, (hi - lo) / 0.005))
+    h = zeros(nb)
+    for x in lv
+        lo <= x <= hi || continue
+        h[clamp(floor(Int, (x - lo) / (hi - lo) * nb) + 1, 1, nb)] += 1
+    end
+    hs = [sum(h[max(i - 4, 1):min(i + 4, nb)]) for i in 1:nb]
+    return 10^(lo + (argmax(hs) - 0.5) * (hi - lo) / nb)
+end
+
+"""
+    reliable_channel_ranges(first, last, w; tile=16, wmin=0.8) -> (rfirst, rlast)
+
+Per pixel, the outermost channels of its live range `first..last` that are reliable: every pair of adjacent channels
+the channel forms inside the pixel's live range has a weight (its tile's value in `w`, from `attenuation_weight`) of at
+least `wmin`. A pair weight mixes its two channels, so requiring both pairs is conservative at the boundary between
+attenuated and full channels: the last attenuated channel always fails on its own low pair, and the first full one
+can fail too when its neighbour is strongly attenuated (one good channel lost, never a bad one kept). Pairs outside
+the pixel's own live range are ignored (a neighbouring block's channels say nothing about this pixel), and NaN weights
+(nothing measured nearby) count as unattenuated. A pixel with no reliable channel gets an empty range (1, 0). The
+attenuated channels sit at the ends of the band, so the reliable channels of a pixel stay contiguous.
+"""
+function reliable_channel_ranges(first::AbstractMatrix{<:Integer}, last::AbstractMatrix{<:Integer},
+                                 w::AbstractArray{<:Real,3}; tile::Int=16, wmin::Real=0.8)
+    nx, ny = size(first)
+    rf = ones(Int, nx, ny)
+    rl = zeros(Int, nx, ny)
+    pok(tx, ty, k) = (v = w[tx, ty, k]; !isfinite(v) || v >= wmin)
+    Threads.@threads for y in 1:ny
+        ty = cld(y, tile)
+        for x in 1:nx
+            tx = cld(x, tile)
+            a, b = first[x, y], last[x, y]
+            a > b && continue
+            ok(c) = (c == a || pok(tx, ty, c - 1)) && (c == b || pok(tx, ty, c))
+            lo = findfirst(ok, a:b)
+            lo === nothing && continue
+            rf[x, y] = a + lo - 1
+            rl[x, y] = a + findlast(ok, a:b) - 1
+        end
+    end
+    return rf, rl
+end
+
+# Range file for ROHSA (mod_inout.f90 read_range): header "ny nx", rows "y x first last", all 0-based like the cube and
+# rms files; an empty range is written as "0 -1".
+function write_range_map(path::AbstractString, first::AbstractMatrix{<:Integer}, last::AbstractMatrix{<:Integer})
+    nx, ny = size(first)
+    size(last) == (nx, ny) || throw(ArgumentError("first and last maps differ in size"))
+    open(path, "w") do io
+        println(io, "$(ny)\t$(nx)")
+        for y in 1:ny, x in 1:nx
+            a, b = first[x, y], last[x, y]
+            a > b && ((a, b) = (1, 0))
+            @printf(io, "%d\t%d\t%d\t%d\n", y - 1, x - 1, a - 1, b - 1)
+        end
+    end
+    return path
+end
+
+# FITS written by rohsa/cli/channel_ranges.jl: HDUs FIRST and LAST, 1-based channels, crop-sized (Julia x-y order);
+# first > last = no data.
+function read_channel_range_file(path::AbstractString, region)
+    f = FITS(path)
+    try
+        rf, rl = Int.(read(f["FIRST"])), Int.(read(f["LAST"]))
+        size(rf) == (region.nx, region.ny) ||
+            throw(ArgumentError("channel_range_file $path is $(size(rf)), the crop is $((region.nx, region.ny))"))
+        return rf, rl
+    finally
+        close(f)
+    end
+end
+
 function read_noise_map(path::AbstractString, region)
     m = Float64.(VGT.read_fits_image(path))
     size(m) == (region.nx, region.ny) ||
@@ -352,7 +666,22 @@ function write_region_products(input::AbstractString, header, region::InputRegio
                                spectral_kernel::AbstractString="none",
                                clip_negative::Bool=true,
                                noise_map::AbstractString="",
-                               holdout_mask::AbstractString="")
+                               holdout_mask::AbstractString="",
+                               noise_estimate::AbstractString="channel_difference",
+                               noise_per_pixel::Bool=false,
+                               noise_channels::AbstractString="",
+                               missing_data::AbstractString="zero",
+                               noise_floor_quantile::Real=0.0,
+                               channel_range_file::AbstractString="")
+    noise_estimate in ("channel_difference", "line_free") ||
+        throw(ArgumentError("noise_estimate `$noise_estimate`: expected channel_difference or line_free"))
+    missing_data in ("zero", "skip") ||
+        throw(ArgumentError("missing_data `$missing_data`: expected zero or skip"))
+    0 <= noise_floor_quantile < 1 ||
+        throw(ArgumentError("noise_floor_quantile must be in [0, 1), got $noise_floor_quantile"))
+    skip_missing = missing_data == "skip"
+    isempty(channel_range_file) || skip_missing ||
+        throw(ArgumentError("channel_range_file needs missing_data = skip"))
     mkpath(region_dir)
     kernel = spectral_kernel_weights(spectral_kernel)
     kernel_sigma_chan = spectral_kernel_sigma(kernel)
@@ -369,11 +698,39 @@ function write_region_products(input::AbstractString, header, region::InputRegio
     # stream directly to the ROHSA text format to avoid a second full cube in memory.
     # With the cube in memory the input is written as binary.
     cube = retain_cube || write_region_fits ? read_region_cube(input, region) : nothing
+    range_path = ""
+    nodata = nothing
     if cube !== nothing
         sigma = robust_channel_difference_noise(cube)  # raw cube, before clipping
+        sigma_map = nothing
+        if skip_missing
+            # Raw cube: smoothing would spread data into the fill channels and clipping would add zeros.
+            lo, hi = live_channel_ranges(cube)
+            if !isempty(channel_range_file)
+                # Reliable ranges made beforehand (rohsa/cli/channel_ranges.jl), e.g. from the data for a null cube
+                # too; never wider than this cube's own live range.
+                rf, rl = read_channel_range_file(channel_range_file, region)
+                lo .= max.(lo, rf)
+                hi .= min.(hi, rl)
+            end
+            nodata = lo .> hi
+            range_path = write_range_map(joinpath(region_dir, "live_channel_range.dat"), lo, hi)
+        end
+        if noise_estimate == "line_free"
+            sigma_map = line_free_noise_map(cube; channels=parse_channel_ranges(noise_channels, size(cube, 3)),
+                                            ranges=skip_missing ? (lo, hi) : nothing)
+            if noise_floor_quantile > 0
+                # Floor at a quantile of the map over the pixels with data (reason: rohsa/README.md, noise options).
+                vals = nodata === nothing ? vec(sigma_map) : sigma_map[.!nodata]
+                isempty(vals) || (sigma_map .= max.(sigma_map, quantile(vals, noise_floor_quantile)))
+            end
+            sigma = median(nodata === nothing ? sigma_map : sigma_map[.!nodata])
+        end
         if length(kernel) > 1
             cube = smooth_spectra(cube, kernel)
-            sigma *= spectral_kernel_noise_factor(kernel)
+            f = spectral_kernel_noise_factor(kernel)  # white-noise factor; correlated input noise drops less
+            sigma *= f
+            sigma_map === nothing || (sigma_map .*= f)
         end
         cube .= clean_voxel.(cube, clip_negative)
         write_region_fits && VGT.write_fits(fits_path, cube; header=region_header)
@@ -381,20 +738,31 @@ function write_region_products(input::AbstractString, header, region::InputRegio
     else
         length(kernel) == 1 ||
             throw(ArgumentError("spectral_kernel needs the cube in memory; set write_region_fits = true"))
+        noise_estimate == "channel_difference" ||
+            throw(ArgumentError("noise_estimate = line_free needs the cube in memory; set write_region_fits = true"))
+        skip_missing &&
+            throw(ArgumentError("missing_data = skip needs the cube in memory; set write_region_fits = true"))
+        sigma_map = nothing
         rohsa_input_path = write_streamed_cube_dat(input, joinpath(region_dir, string(region.label, ".dat")), region;
                                                     clip_negative=clip_negative)
         sigma = estimate_streamed_noise(input, region)
     end
     isfinite(sigma) || (sigma = 1.0)
     rms_path = joinpath(region_dir, "rms_map.dat")
-    if isempty(noise_map) && isempty(holdout_mask)
+    per_pixel = noise_per_pixel && sigma_map !== nothing
+    noise_per_pixel && sigma_map === nothing && isempty(noise_map) &&
+        throw(ArgumentError("noise_per_pixel = true needs noise_estimate = line_free (or a noise_map)"))
+    if isempty(noise_map) && isempty(holdout_mask) && !per_pixel && !skip_missing
         write_rms_map(rms_path, region.nx, region.ny, sigma)
     else
-        m = isempty(noise_map) ? fill(Float64(sigma), region.nx, region.ny) : read_noise_map(noise_map, region)
+        m = !isempty(noise_map) ? read_noise_map(noise_map, region) :
+            per_pixel ? Float64.(sigma_map) : fill(Float64(sigma), region.nx, region.ny)
         good = filter(v -> isfinite(v) && v > 0, m)
         sigma = isempty(good) ? sigma : median(good)  # reported level; ROHSA uses the map
         isempty(holdout_mask) || (m[read_noise_map(holdout_mask, region) .!= 0] .= 0.0)
+        # Pixels without data: noise 0 = no data term (mod_optimize.f90); the line-free map fills them otherwise.
+        nodata === nothing || (m[nodata] .= 0.0)
         write_rms_map(rms_path, m)
     end
-    return (; fits_path, rohsa_input_path, rms_path, sigma, header=region_header, cube, kernel_sigma_chan)
+    return (; fits_path, rohsa_input_path, rms_path, range_path, sigma, header=region_header, cube, kernel_sigma_chan)
 end

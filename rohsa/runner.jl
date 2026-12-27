@@ -37,14 +37,31 @@ function run_rohsa(rohsa_bin::String, params_path::String, out_path::String, reu
     return "ran"
 end
 
-function rohsa_run_label(n_gauss::Int, opts)
-    candidate_id = get(opts, "candidate-id", "")
-    return isempty(candidate_id) ? "rohsa_n$(n_gauss)" : "rohsa_$(candidate_id)"
+function rohsa_run_label(cand::RohsaCandidate)
+    return isempty(cand.id) ? "rohsa_n$(cand.n_gauss)" : "rohsa_$(cand.id)"
 end
 
-function run_rohsa_decomposition_stage!(region_dir, region, region_products, n_gauss::Int, opts, rohsa_bin::String, reuse::Bool)
-    candidate_id = get(opts, "candidate-id", "")
-    run_label = rohsa_run_label(n_gauss, opts)
+# The start grid of a run (config option init_params): the path with "{region}" and "{run}" filled in, or "" without
+# one. A grid of the wrong size would make ROHSA stop on a read error far from the cause, so the row count is checked
+# here: one row per Gaussian per pixel. ROHSA reads every line of the file as a row, so a file with comment lines (the
+# header of ROHSA's own output) is staged as a rows-only copy in stage_dir (stage_rohsa_start) and that path returned.
+function resolve_init_params(cfg::RohsaConfig, region, cand::RohsaCandidate; stage_dir::AbstractString = "")
+    isempty(cfg.init_params) && return ""
+    path = replace(cfg.init_params, "{region}" => region.label, "{run}" => rohsa_run_label(cand))
+    isfile(path) || throw(ArgumentError("init_params file not found: $path"))
+    rows = count(l -> !isempty(strip(l)) && !startswith(strip(l), "#"), eachline(path))
+    expected = cand.n_gauss * region.nx * region.ny
+    rows == expected ||
+        throw(ArgumentError("init_params $path has $rows rows; N = $(cand.n_gauss) on $(region.nx) x $(region.ny) needs $expected"))
+    return stage_rohsa_start(path, isempty(stage_dir) ? dirname(abspath(path)) : stage_dir;
+                             name = "$(rohsa_run_label(cand))_start.dat")
+end
+
+function run_rohsa_decomposition_stage!(region_dir, region, region_products, cfg::RohsaConfig, cand::RohsaCandidate,
+                                        rohsa_bin::String)
+    n_gauss = cand.n_gauss
+    candidate_id = cand.id
+    run_label = rohsa_run_label(cand)
     params_name = isempty(candidate_id) ? "parameters_n$(n_gauss).txt" : "$(run_label)_parameters.txt"
     timeout_name = isempty(candidate_id) ? "timestep_n$(n_gauss).dat" : "$(run_label)_timestep.dat"
     params_path = joinpath(region_dir, params_name)
@@ -52,24 +69,27 @@ function run_rohsa_decomposition_stage!(region_dir, region, region_products, n_g
     timeout_path = joinpath(region_dir, timeout_name)
     # Parameter files are regenerated on every attempt so trace files always
     # capture the current TOML options, even when a fitted output is reused.
+    init_path = resolve_init_params(cfg, region, cand; stage_dir=region_dir)
     write_rohsa_parameters(params_path, region_products.rohsa_input_path, region_products.rms_path,
-                           rohsa_out, timeout_path, n_gauss, opts)
-    status = run_rohsa(rohsa_bin, params_path, rohsa_out, reuse)
+                           rohsa_out, timeout_path, cfg, cand; range_path=region_products.range_path, init_path)
+    status = run_rohsa(rohsa_bin, params_path, rohsa_out, cfg.reuse)
     trace_path = joinpath(region_dir, "$(run_label)_run_trace.toml")
-    open(trace_path, "w") do io
-        TOML.print(io, Dict(
-            "stage" => "rohsa_decomposition",
-            "region" => region.label,
-            "n_gauss" => n_gauss,
-            "candidate_id" => candidate_id,
-            "status" => status,
-            "rohsa_input" => region_products.rohsa_input_path,
-            "rms_map" => region_products.rms_path,
-            "parameters" => params_path,
-            "rohsa_output" => rohsa_out,
-            "timeout" => timeout_path,
-            "config" => rohsa_trace_config(opts, n_gauss),
-        ); sorted=true)
-    end
+    trace = Dict(
+        "stage" => "rohsa_decomposition",
+        "region" => region.label,
+        "n_gauss" => n_gauss,
+        "candidate_id" => candidate_id,
+        "status" => status,
+        "rohsa_input" => region_products.rohsa_input_path,
+        "rms_map" => region_products.rms_path,
+        "parameters" => params_path,
+        "rohsa_output" => rohsa_out,
+        "timeout" => timeout_path,
+        "config" => rohsa_trace_config(cfg, cand),
+    )
+    # Only with missing_data = "skip", so the trace of a default run is unchanged.
+    isempty(region_products.range_path) || (trace["live_channel_range"] = region_products.range_path)
+    isempty(init_path) || (trace["init_params_file"] = init_path)
+    open(io -> TOML.print(io, trace; sorted=true), trace_path, "w")
     return (; params_path, rohsa_out, timeout_path, trace_path, status, run_label, candidate_id)
 end

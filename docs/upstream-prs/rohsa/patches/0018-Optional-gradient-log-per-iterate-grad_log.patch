@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Denis Andreyev <257564291+unsound-mint@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 12:00:00 +0500
+Subject: [PATCH] Optional gradient log per iterate (grad_log)
+
+For studies of where a regularised level stops. With grad_log, every
+accepted iterate of minimize (and its start point) prints one line
+"gradlog iter= evals= f=" with the 2-norm of the raw gradient, and the
+2-norm and largest component of the projected gradient (clipped to the
+distance to the bounds as in L-BFGS-B's projgr), each for the amplitude,
+centre and width blocks and the shared mean widths (b_params). The
+largest projected component over the four blocks equals L-BFGS-B's
+projected gradient.
+
+Off by default, and a run without it is byte-identical.
+---
+diff --git a/src/mod_array.f90 b/src/mod_array.f90
+index ccb9b97..4975f9c 100644
+--- a/src/mod_array.f90
++++ b/src/mod_array.f90
+@@ -43,6 +43,11 @@ module mod_array
+   !! level 0), so the initialisation is fitted to a stationary point instead of stopping where the cost change
+   !! first falls below factr * machine epsilon. Off by default.
+   logical, public :: strict_stop_spec = .false.
++  !! grad_log: every accepted iterate of a regularised level prints one line "gradlog iter= evals= f=" with the
++  !! 2-norm of the raw gradient, the 2-norm and the largest component of the projected gradient (clipped to the
++  !! distance to the bounds, as L-BFGS-B's projgr), each for the amplitude, centre and width blocks and for the
++  !! shared mean widths (b_params). For studies of where a fit stops; off by default, output unchanged.
++  logical, public :: grad_log = .false.
+ 
+   !! Parameter upsampling between levels of the hierarchical descent (go_up_level in mod_functions). 'replicate'
+   !! (default, the original behaviour) copies each parent pixel into its 2 x 2 children. 'bilinear' starts the next
+diff --git a/src/mod_inout.f90 b/src/mod_inout.f90
+index d4895d3..4869ea8 100644
+--- a/src/mod_inout.f90
++++ b/src/mod_inout.f90
+@@ -4,7 +4,7 @@ module mod_inout
+   use mod_constants
+   use mod_convert
+   use mod_array, only: regul_grad_adjoint, maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, &
+-       trace_prefix, strict_stop, strict_stop_spec, upsample
++       trace_prefix, strict_stop, strict_stop_spec, upsample, grad_log
+   
+   implicit none
+   
+@@ -52,7 +52,7 @@ contains
+          sig_init, lb_sig_init, ub_sig_init, lb_sig, ub_sig, init_option, maxiter_init, maxiter, m, noise, regul, &
+          descent, lstd, ustd, iprint, iprint_init, save_grid, lym, init_grid, fileinit, init_spec, regul_grad_adjoint, &
+          maxiter_last, checkpoint_at, checkpoint_prefix, filename_range, trace_prefix, strict_stop, &
+-         strict_stop_spec, upsample
++         strict_stop_spec, upsample, grad_log
+     
+     open(unit=11, file=filename_parameters, status="old", iostat=ios)
+     if (ios /= 0) stop "opening file error"
+diff --git a/src/mod_minimize.f90 b/src/mod_minimize.f90
+index 2f31e38..488bfd2 100644
+--- a/src/mod_minimize.f90
++++ b/src/mod_minimize.f90
+@@ -152,7 +152,7 @@ contains
+     real(xp), dimension(:), allocatable  :: g, wa
+     logical :: ckpt_done(size(checkpoint_at))
+     integer :: tu
+-    logical :: tracing, traced_start
++    logical :: tracing, traced_start, logged_start
+     
+     !     Allocate dynamic arrays
+     allocate(nbd(n), g(n))
+@@ -170,6 +170,7 @@ contains
+     end if
+     tracing = .false.
+     traced_start = .false.
++    logged_start = .false.
+     if (len_trim(trace_prefix) > 0) call trace_open(tu, tracing, n, n_gauss, dim_y, dim_x)
+ 
+     ! Init nbd
+@@ -194,6 +195,11 @@ contains
+              call f_g_cube_fast(f, g, cube, x, dim_v, dim_y, dim_x, n_gauss, kernel, lambda_amp, lambda_mu, lambda_sig, &
+                   lambda_var_amp, lambda_var_mu, lambda_var_sig, std_map)
+           end if
++          if (grad_log .and. .not. logged_start) then
++             ! The start point, before any step (iter 0, evals 1).
++             call grad_log_line(x, g, lb, ub, n, n_gauss, 0, 1, f)
++             logged_start = .true.
++          end if
+           if (tracing .and. .not. traced_start) then
+              ! The start point (the coarser level's solution, or the user's init), before any step.
+              write(tu) 0_8, 1_8, 0_8, 0_8, 0_8, 0_8, f, -1._xp, 0._xp, x(1:n)
+@@ -205,6 +211,7 @@ contains
+                int(isave(39),8), int(isave(26),8), f, dsave(13), dsave(14), x(1:n)
+           if (ckpt_level_active .and. len_trim(checkpoint_prefix) > 0) &
+                call write_checkpoints(x, n, n_gauss, dim_y, dim_x, f, isave(30), isave(34), dsave(13), ckpt_done)
++          if (grad_log) call grad_log_line(x, g, lb, ub, n, n_gauss, isave(30), isave(34), f)
+           !        1) Terminate if the total number of f and g evaluations
+           !             exceeds maxiter.
+           if (isave(34) .ge. maxiter) &
+@@ -228,6 +235,41 @@ contains
+     deallocate(wa)
+   end subroutine minimize
+ 
++  ! Gradient log (mod_array grad_log): one line per accepted iterate. x is in update()'s ravel order (3*n_gauss
++  ! fastest: amplitude, centre, width of each Gaussian; then y, then x; then the n_gauss b_params). Projected
++  ! component as L-BFGS-B's projgr for bounded variables: a negative gradient is clipped to x - u, a positive one
++  ! to x - l.
++  subroutine grad_log_line(x, g, lb, ub, n, n_gauss, iter, evals, f)
++    implicit none
++    integer, intent(in) :: n, n_gauss, iter, evals
++    real(xp), intent(in) :: x(:), g(:), lb(:), ub(:)
++    real(xp), intent(in) :: f
++    real(xp) :: s2(4), p2(4), pinf(4), gi
++    integer :: i, k
++
++    s2 = 0._xp
++    p2 = 0._xp
++    pinf = 0._xp
++    do i = 1, n
++       if (i > n - n_gauss) then
++          k = 4
++       else
++          k = mod(i - 1, 3) + 1
++       end if
++       gi = g(i)
++       if (gi < 0._xp) then
++          gi = max(x(i) - ub(i), gi)
++       else
++          gi = min(x(i) - lb(i), gi)
++       end if
++       s2(k) = s2(k) + g(i)**2
++       p2(k) = p2(k) + gi**2
++       pinf(k) = max(pinf(k), abs(gi))
++    end do
++    write(*,'(a,i0,a,i0,a,es22.15,a,4es11.4,a,4es11.4,a,4es11.4)') " gradlog iter=", iter, " evals=", evals, &
++         " f=", f, " g2=", sqrt(s2), " pg2=", sqrt(p2), " pginf=", pinf
++  end subroutine grad_log_line
++
+   ! Optimiser trace (mod_array trace_prefix). File layout (stream, native endian): header int64 n_gauss, dim_y,
+   ! dim_x, n; then records of int64 iter, evals, line-search evals of this iterate, free variables, active
+   ! bounds, skipped BFGS updates; float64 f, projected gradient (inf-norm), step length; float64 x(n) in

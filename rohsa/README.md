@@ -66,7 +66,9 @@ compare ROHSA products against default VGT outputs.
 
 Edit `configs/rohsa/full_cube.toml` to choose the input cube, output directory, crop,
 visual-output setting, FITS output extension, and every ROHSA parameter. The
-checked-in values mirror `upstream/ROHSA/ROHSApy.ipynb`; there is no
+checked-in values are the defaults of `upstream/ROHSA/ROHSApy.ipynb`, a
+starting point for a new run. They are not the settings of any production LMC run;
+those are set in the experiment repository's own configs. There is no
 project-specific hidden preset.
 
 Set `fits_extension = ".fits.fz"` to write ROHSA FITS products through the same
@@ -81,18 +83,98 @@ noise). Fitted widths include the kernel in quadrature; the kernel's equivalent
 σ is written to the crop header (`SPKSIGCH`, channels) and the run summary, and
 analyses must deconvolve with it before applying width cuts.
 
+Missing data and noise, for mosaics whose pointings cover different channel
+ranges (all opt-in in `[input]`; the defaults reproduce earlier runs):
+
+- `missing_data = "skip"`: the wrapper writes each pixel's live channel range
+  (first to last channel that is neither 0 nor NaN in the raw crop) to
+  `live_channel_range.dat`, and ROHSA leaves the channels outside it out of its
+  data term and gradient (`filename_range`, mod_array.f90). Pixels without any
+  data get noise 0 and an empty range: no data term, parameters from the
+  smoothing term only (do not read them as measurements). The coarse
+  multiresolution levels average each channel over the children observed in
+  it and take the union of their ranges (mod_functions.f90 `mean_array_live`).
+  The default `"zero"` writes NaN as 0 and fits those zeros as data.
+  `"skip"` needs `regul = true`, `noise = true` and `spectral_kernel = "none"`;
+  other settings would fit the fill as data, so the config is refused.
+- `channel_range_file` (with `"skip"`): reliable ranges made beforehand by
+  `rohsa/cli/channel_ranges.jl`. In a mosaic, end-of-band channels that only one
+  of two overlapping blocks covers can be averaged with the empty block, so
+  signal and noise fade towards the seam while staying nonzero. The tool
+  measures that weight w from the noise (adjacent-channel differences per
+  16 px tile, relative to the most common noise level) and keeps, per pixel,
+  the outermost live channels with w >= 0.8 (at most a 20 % amplitude error in
+  kept voxels; no 1/w rescaling). Use the same file for a null cube made from
+  the data. The line-free noise estimate then uses only these channels.
+- `noise_estimate = "line_free"` with `noise_per_pixel = true`: per-pixel noise
+  from emission-free voxels (exact zeros and NaN are never used; with
+  `"skip"`, only channels in the pixel's range). `noise_floor_quantile` floors
+  the map at that quantile over the pixels with data. Attenuated channels bias
+  the estimate low, so without reliable ranges a high floor (e.g. 0.25) is
+  needed; with them the map has no low tail and a guard (e.g. 0.01) keeps real
+  noise variations. A per-run quantile gives a data cube and its null different
+  floors, so keep it low when they are compared.
+
+Evidence: `docs/validation/rohsa-live-channel-range-2026-11-22.md`.
+
+`upsample` in `[rohsa]` (`"replicate"` default, or `"bilinear"`): how the fit of one
+level of the hierarchical descent starts the next. `"replicate"` copies each pixel
+into its 2 x 2 children; `"bilinear"` interpolates the parameters (cell-centred,
+edges clamped, `go_up_level_bilinear`, patch 0017). Local only; the default leaves
+the output unchanged, and the key is written to the namelist only for `"bilinear"`.
+
+`init_params` in `[rohsa]` (a path, empty by default): start the fit from a given parameter grid instead of
+ROHSA's coarse-to-fine descent. This is ROHSA's own `init_grid` / `fileinit` option: the descent is skipped and
+only the full-resolution level runs, from the grid, for `maxiter` evaluations. The file has ROHSA's output format
+(rows `y x A mean sigma`, 0-based pixels, `mean` counted from channel 1). ROHSA reads every line as a row, so the
+comment header of its own output stops it; the wrapper therefore stages a rows-only copy (`stage_rohsa_start`) in the
+region folder when the file has comment lines, and the `.dat` of an earlier run can be given as it is. The file has
+one row per Gaussian per pixel, so N and the map size must match the run; the wrapper checks the row count. `{region}`
+and `{run}` in the path stand for the region and run label. Written to the namelist only when set.
+
+`strict_stop` and `grad_log` in `[rohsa]` (both `false` by default): for studies of where a fit stops.
+`strict_stop = true` runs the regularised levels past L-BFGS-B's cost-change and projected-gradient tests
+(patch 0016), so a level stops only on `maxiter`, ROHSA's own projected-gradient test, a failed line search or a step
+that no longer lowers the cost. `grad_log = true` (patch 0018) prints a `gradlog` line per accepted iterate (and the
+start point) with the cost and the gradient norms of the amplitude, centre, width and mean-width blocks: the raw
+2-norm, and the 2-norm and largest component of the projected gradient. With `init_params` set to a fit's own output
+the two restart that fit and run it on. Written to the namelist only when true.
+
+In Julia (`using RohsaLMC`), parameters are a `(3N, nx, ny)` array as `read_rohsa_parameters` returns it (amplitude,
+centre, width per Gaussian; centres zero-based channels, widths in channels):
+
+```julia
+coarse = read_rohsa_parameters("coarse_fit.dat", 4, 64, 64)          # fit of a 2x coarser cube
+cmap = rohsa_channel_map(v_coarse, v_fine)                           # only if the channel axis differs
+start = upsample_rohsa_parameters(coarse, 128, 128; cmap.scale, cmap.offset)
+write_rohsa_start("start_fine.dat", start)                           # then init_params = "start_fine.dat"
+```
+
+`upsample_rohsa_parameters` interpolates each parameter plane linearly in x then y, cell-centred with clamped ends
+(fine cell `i` of `n` sits at coarse coordinate `(i - 1/2) m / n + 1/2`), so any size ratio works; for a map twice as
+large it is the `upsample = "bilinear"` start of the descent. A centre `c` becomes `offset + scale * c` and a width
+`scale * s` when the channel axis changes (`scale = dv_coarse / dv_fine`, `offset = (v0_coarse - v0_fine) / dv_fine`);
+amplitudes are brightness values and are not rescaled. Gaussians are interpolated by index: where the order of the
+components swaps between neighbouring pixels, the result mixes them. `write_rohsa_start` accepts any array, so a start
+cube built by hand (for example the centres of a converged fit shifted by a few channels) works the same way.
+Limits: ROHSA's `b_params` (the mean width its width-variance term pulls towards) starts as the mean of the start
+width map instead of the level-0 spectrum fit, and a subset of the coarse levels cannot be chosen: the run is either
+the whole descent or the full-resolution level alone.
+
 To use a different config file:
 
 ```bash
 julia --project=. rohsa/cli/preprocess.jl --config path/to/rohsa.toml
 ```
 
-When several `n_gauss` values are supplied in the config, the wrapper runs
-every candidate, keeps every candidate product and trace, and auto-selects one
-result. The full candidate list is written to `rohsa_fit_metrics.csv` and
-`rohsa_product_paths.csv`; the chosen products are written separately to
-`rohsa_selection_summary.csv`, `selected_rohsa_products.csv`, and
-`selected_rohsa_config.toml`.
+`[rohsa] n_gauss` takes one value. A list of several values is an error unless
+`[auto_config]` is enabled; to compare several N, set the `n_gauss` axis under
+`[auto_config]` (see below). The wrapper then runs every candidate, keeps every
+candidate product and trace, and auto-selects one result. The memory preflight
+sizes the job from the largest N among the candidates. The full candidate list
+is written to `rohsa_fit_metrics.csv` and `rohsa_product_paths.csv`; the chosen
+products are written separately to `rohsa_selection_summary.csv`,
+`selected_rohsa_products.csv`, and `selected_rohsa_config.toml`.
 
 ## Auto-Config
 

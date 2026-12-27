@@ -25,6 +25,44 @@ module mod_array
   integer, public :: checkpoint_at(64) = 0
   character(len=512), public :: checkpoint_prefix = ''
   logical, public :: ckpt_level_active = .false.
+
+  !! Optimiser trace (opt-in, off unless trace_prefix is set; a run without it is unchanged). For a study of how
+  !! two runs on nearly equal inputs move apart. Every regularised level (mod_minimize minimize) writes
+  !! <trace_prefix>_y<dim_y>x<dim_x>.trace: a record at the start point and one per accepted iterate, each with
+  !! the L-BFGS-B counters and the whole parameter vector in float64. Every spectrum fit (minimize_spec: the
+  !! mean-spectrum initialisation and the level-0 fit) appends its start point and accepted iterates to
+  !! <trace_prefix>_spec.trace, numbered by spec_calls. A 32 x 32 map with 16 Gaussians writes about 0.4 MB per
+  !! iterate of its last level.
+  character(len=512), public :: trace_prefix = ''
+  integer, public :: spec_calls = 0
+  !! strict_stop: the regularised levels (minimize) stop only on the evaluation limit, the driver's
+  !! projected-gradient test, a failed line search, or a step that no longer lowers the cost at all (L-BFGS-B
+  !! factr = 0, pgtol = 0 instead of 1e7 and 1e-5). For runs to a stationary point; off by default.
+  logical, public :: strict_stop = .false.
+  !! strict_stop_spec: the same for every spectrum fit (minimize_spec: the mean-spectrum initialisation and
+  !! level 0), so the initialisation is fitted to a stationary point instead of stopping where the cost change
+  !! first falls below factr * machine epsilon. Off by default.
+  logical, public :: strict_stop_spec = .false.
+  !! grad_log: every accepted iterate of a regularised level prints one line "gradlog iter= evals= f=" with the
+  !! 2-norm of the raw gradient, the 2-norm and the largest component of the projected gradient (clipped to the
+  !! distance to the bounds, as L-BFGS-B's projgr), each for the amplitude, centre and width blocks and for the
+  !! shared mean widths (b_params). For studies of where a fit stops; off by default, output unchanged.
+  logical, public :: grad_log = .false.
+
+  !! Parameter upsampling between levels of the hierarchical descent (go_up_level in mod_functions). 'replicate'
+  !! (default, the original behaviour) copies each parent pixel into its 2 x 2 children. 'bilinear' starts the next
+  !! level from a cell-centred bilinear interpolation (go_up_level_bilinear). Any other value stops the run.
+  character(len=16), public :: upsample = 'replicate'
+
+  !! Live channel range (opt-in; off unless filename_range is set, and then a run without it is unchanged).
+  !! In a mosaic whose pointings cover different channel ranges, the channels a pixel was not observed in hold a
+  !! fill value (0), not a measurement. With a range file, the data term of pixel (y,x) uses only the channels
+  !! range_lo(y,x)..range_hi(y,x) (1-based); range_lo > range_hi means the pixel has no data at all. Two integer
+  !! maps instead of a weight cube: the observed channels of a pixel are contiguous in such mosaics.
+  !! range_lo/range_hi hold the ranges of the level being fitted; mod_rohsa sets them before each update.
+  character(len=512), public :: filename_range = ''
+  logical, public :: use_range = .false.
+  integer, public, dimension(:,:), allocatable :: range_lo, range_hi
   
   
 contains

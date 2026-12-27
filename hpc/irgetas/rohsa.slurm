@@ -26,17 +26,17 @@ echo "run_dir=$run_dir"
 echo "julia_depot=$JULIA_DEPOT_PATH"
 date --iso-8601=seconds
 
-# Build the bundled upstream source on Irgetas, but only when the binary is
-# missing or older than a source file. Concurrent jobs share this source tree,
-# and rebuilding replaces the binary while another job may be starting it.
+# Build the bundled upstream source on Irgetas with the pinned compiler (gcc_pin.sh) and
+# record it in ROHSA.build-info next to the binary. build_rohsa.sh fails the job when
+# gfortran is not the pinned version, and rebuilds only when the binary is missing, older
+# than a source file, or built by another gfortran. The module stays loaded for the run:
+# the binary needs the matching libgfortran and libgomp.
 # After copying a binary from another machine, delete it so it is rebuilt here.
+source "$ROHSA_REPO/hpc/irgetas/gcc_pin.sh"
 module purge
-module load GCC
-rohsa_src="$ROHSA_REPO/rohsa/upstream/ROHSA/src"
-flock "$rohsa_src/.build.lock" bash -c '
-    if [ ! -x "$1/ROHSA" ] || [ -n "$(find "$1" -maxdepth 1 \( -name "*.f" -o -name "*.f90" -o -name "*.h" -o -name Makefile \) -newer "$1/ROHSA")" ]; then
-        make -C "$1" clean all
-    fi' _ "$rohsa_src"
+module load "$ROHSA_GCC_MODULE"
+bash "$ROHSA_REPO/hpc/irgetas/build_rohsa.sh"
+cat "$ROHSA_REPO/rohsa/upstream/ROHSA/src/ROHSA.build-info"
 
 command -v julia >/dev/null || {
     echo "Julia is not on PATH. Follow hpc/irgetas/README.md before submitting." >&2

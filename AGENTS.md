@@ -9,8 +9,8 @@ Read `README.md` first, then `rohsa/README.md`.
 ## Scope
 
 - Belongs here: code that prepares, runs or post-processes a ROHSA decomposition, and its tests, validation notes and cluster scripts.
-- Does not belong here: experiments (scans, null and injection tests, cold-gas maps, figures, comparisons with stars or Planck). They go to `LMC-cold-gas` (ROHSA experiments) or `LMC-foreground` (foreground work).
-- VGT itself is not changed here. It comes from `deps/VGT` (ISM-NU/VGT.jl). Do not edit anything under `deps/`.
+- Does not belong here: experiments (scans, null and injection tests, cold-gas maps, figures, comparisons with stars or Planck). They go to `LMC-field`.
+- VGT itself is not changed here. It comes from the sibling checkout `../VGT.jl` (ISM-NU/VGT.jl); change it there, not here.
 
 ## Language
 
@@ -19,9 +19,10 @@ Use Julia where performance needs it. Simple scripts can be Python.
 ## Science rules
 
 - ROHSA defaults (`lambda` terms, `n_gauss`, bounds, noise handling, iteration limits, smoothing) are science settings. A change needs a stated reason and a validation, and goes through the docs.
-- Do not change what a product means (amplitude, width, centre, layer split) without a documented decision. Experiment repos pin this repo and compare runs across versions.
-- Keep parity checks: a speed change must reproduce the previous fit within the tolerance in `docs/validation/rohsa-openmp-parity-2026-10-17.md`.
-- Keep the vendored Fortran in sync with `docs/upstream-prs/rohsa`. If you patch `rohsa/upstream/ROHSA`, update the matching patch and text there, and the reverse.
+- Do not change what a product means (amplitude, width, centre, layer split) without a documented decision. Experiment repos use this repo from a sibling checkout and compare runs across versions; each job records the commit.
+- Keep parity checks. The output must not depend on the number of threads (`test/rohsa_threads.jl`). A change that alters rounding must pass the ensemble test in "Equivalence of results" of `docs/validation/rohsa-deterministic-openmp-2026-11-13.md`. The 2026-10-17 note is the first single-run check, kept as history.
+- `rohsa/upstream/ROHSA` is the upstream base (ab4f299) plus the series in `docs/upstream-prs/rohsa/patches`. If you change the vendored Fortran, add a patch at the end of the series and update the text in `docs/upstream-prs/rohsa`. `scripts/check_rohsa_patches.sh` fails on any difference and runs in CI.
+- New ROHSA fixes, features and upstream pull requests go to ROHSA-FITS (antoinemarchal/ROHSA-FITS), not to the old antoinemarchal/ROHSA that `rohsa/upstream` vendors. Moving this repo onto ROHSA-FITS is a separate decision.
 - Do not treat a smoother or prettier decomposition as a better one.
 
 ## Data and Slurm
@@ -38,6 +39,8 @@ Use Julia where performance needs it. Simple scripts can be Python.
 - Docs are short and have a status (active guidance, validation evidence, historical, archive). Add new docs to `docs/README.md`.
 - Papers go under `docs/references/` and are summarized in the docs, not copied.
 
-## Submodule
+## VGT dependency
 
-After changing `deps/VGT` pointers in a consumer repo, commit the pointer there. Here, update with `git -C deps/VGT pull` and commit the new pointer.
+VGT comes from the sibling checkout `../VGT.jl` (`Manifest.toml` has `path = "../VGT.jl"`). There is no pin: a change pushed to VGT.jl main is used here on the next run. Run this repo's tests after pulling VGT.jl.
+
+VGT.jl is private, so CI runs only the tests that do not load it (`ROHSA_LMC_NO_VGT=1`, list in `test/runtests.jl`). A new test that needs VGT or RohsaLMC must be marked in that list; run the whole suite locally.

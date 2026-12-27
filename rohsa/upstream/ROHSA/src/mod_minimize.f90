@@ -29,7 +29,7 @@ contains
 
     real(xp), intent(in), dimension(:), allocatable :: x
     
-    real(xp), parameter    :: factr  = 1.0d+7, pgtol  = 1.0d-5
+    real(xp)               :: factr, pgtol
     
     character(len=60)      :: task, csave
     logical                :: lsave(4)
@@ -38,8 +38,11 @@ contains
     real(xp)               :: dsave(29)
     integer,  dimension(:), allocatable  :: nbd, iwa
     real(xp), dimension(:), allocatable  :: g, wa
+    integer :: ios
 
     real(xp), dimension(:), allocatable  :: residual
+    integer :: tu
+    logical :: tracing, traced_start
     
     !     Allocate dynamic arrays
     allocate(nbd(n), g(n))
@@ -48,6 +51,22 @@ contains
 
     allocate(residual(dim_v))
     residual = 0._xp
+
+    factr = 1.0d+7
+    pgtol = 1.0d-5
+    if (strict_stop_spec) then
+       factr = 0._xp
+       pgtol = 0._xp
+    end if
+
+    tracing = .false.
+    traced_start = .false.
+    if (len_trim(trace_prefix) > 0) then
+       spec_calls = spec_calls + 1
+       open(newunit=tu, file=trim(trace_prefix)//"_spec.trace", access="stream", form="unformatted", &
+            status="unknown", position="append", action="write", iostat=ios)
+       tracing = (ios == 0)
+    end if
 
     ! Init nbd
     nbd = 2
@@ -67,8 +86,13 @@ contains
           call myresidual(x, line, residual, n_gauss, dim_v)
           f = myfunc_spec(residual)          
           call mygrad_spec(n_gauss, g, residual, x, dim_v)
+          if (tracing .and. .not. traced_start) then
+             write(tu) int(spec_calls,8), int(n,8), 0_8, 1_8, f, -1._xp, x(1:n)
+             traced_start = .true.
+          end if
           
        elseif (task(1:5) .eq. 'NEW_X') then
+          if (tracing) write(tu) int(spec_calls,8), int(n,8), int(isave(30),8), int(isave(34),8), f, dsave(13), x(1:n)
           !        1) Terminate if the total number of f and g evaluations
           !             exceeds maxiter.
           if (isave(34) .ge. maxiter) &
@@ -85,6 +109,7 @@ contains
     ! not called again), so a budget stop cannot be told from convergence or a line-search failure.
     write(*,'(a,i0,a,i0,a,i0,a,es14.6,a,es10.3,2a)') " lbfgsb_stop n=", n, " iter=", isave(30), " evals=", isave(34), &
          " f=", f, " projg=", dsave(13), " task=", trim(task)
+    if (tracing) close(tu)
 
     deallocate(nbd, g)
     deallocate(iwa)
@@ -116,7 +141,7 @@ contains
 
     logical, intent(in) :: lym !! if true --> activate 2-Gaussian decomposition for Lyman alpha nebula emission
     
-    real(xp), parameter    :: factr  = 1.0d+7, pgtol  = 1.0d-5
+    real(xp)               :: factr, pgtol
     
     character(len=60)      :: task, csave
     logical                :: lsave(4)
@@ -126,6 +151,8 @@ contains
     integer,  dimension(:), allocatable  :: nbd, iwa
     real(xp), dimension(:), allocatable  :: g, wa
     logical :: ckpt_done(size(checkpoint_at))
+    integer :: tu
+    logical :: tracing, traced_start, logged_start
     
     !     Allocate dynamic arrays
     allocate(nbd(n), g(n))
@@ -135,6 +162,16 @@ contains
     ckpt_done = .false.
     f = 0._xp
     g = 0._xp
+    factr = 1.0d+7
+    pgtol = 1.0d-5
+    if (strict_stop) then
+       factr = 0._xp
+       pgtol = 0._xp
+    end if
+    tracing = .false.
+    traced_start = .false.
+    logged_start = .false.
+    if (len_trim(trace_prefix) > 0) call trace_open(tu, tracing, n, n_gauss, dim_y, dim_x)
 
     ! Init nbd
     nbd = 2
@@ -158,10 +195,23 @@ contains
              call f_g_cube_fast(f, g, cube, x, dim_v, dim_y, dim_x, n_gauss, kernel, lambda_amp, lambda_mu, lambda_sig, &
                   lambda_var_amp, lambda_var_mu, lambda_var_sig, std_map)
           end if
+          if (grad_log .and. .not. logged_start) then
+             ! The start point, before any step (iter 0, evals 1).
+             call grad_log_line(x, g, lb, ub, n, n_gauss, 0, 1, f)
+             logged_start = .true.
+          end if
+          if (tracing .and. .not. traced_start) then
+             ! The start point (the coarser level's solution, or the user's init), before any step.
+             write(tu) 0_8, 1_8, 0_8, 0_8, 0_8, 0_8, f, -1._xp, 0._xp, x(1:n)
+             traced_start = .true.
+          end if
           
        elseif (task(1:5) .eq. 'NEW_X') then
+          if (tracing) write(tu) int(isave(30),8), int(isave(34),8), int(isave(36),8), int(isave(38),8), &
+               int(isave(39),8), int(isave(26),8), f, dsave(13), dsave(14), x(1:n)
           if (ckpt_level_active .and. len_trim(checkpoint_prefix) > 0) &
                call write_checkpoints(x, n, n_gauss, dim_y, dim_x, f, isave(30), isave(34), dsave(13), ckpt_done)
+          if (grad_log) call grad_log_line(x, g, lb, ub, n, n_gauss, isave(30), isave(34), f)
           !        1) Terminate if the total number of f and g evaluations
           !             exceeds maxiter.
           if (isave(34) .ge. maxiter) &
@@ -178,11 +228,71 @@ contains
     ! not called again), so a budget stop cannot be told from convergence or a line-search failure.
     write(*,'(a,i0,a,i0,a,i0,a,es14.6,a,es10.3,2a)') " lbfgsb_stop n=", n, " iter=", isave(30), " evals=", isave(34), &
          " f=", f, " projg=", dsave(13), " task=", trim(task)
+    if (tracing) close(tu)
 
     deallocate(nbd, g)
     deallocate(iwa)
     deallocate(wa)
   end subroutine minimize
+
+  ! Gradient log (mod_array grad_log): one line per accepted iterate. x is in update()'s ravel order (3*n_gauss
+  ! fastest: amplitude, centre, width of each Gaussian; then y, then x; then the n_gauss b_params). Projected
+  ! component as L-BFGS-B's projgr for bounded variables: a negative gradient is clipped to x - u, a positive one
+  ! to x - l.
+  subroutine grad_log_line(x, g, lb, ub, n, n_gauss, iter, evals, f)
+    implicit none
+    integer, intent(in) :: n, n_gauss, iter, evals
+    real(xp), intent(in) :: x(:), g(:), lb(:), ub(:)
+    real(xp), intent(in) :: f
+    real(xp) :: s2(4), p2(4), pinf(4), gi
+    integer :: i, k
+
+    s2 = 0._xp
+    p2 = 0._xp
+    pinf = 0._xp
+    do i = 1, n
+       if (i > n - n_gauss) then
+          k = 4
+       else
+          k = mod(i - 1, 3) + 1
+       end if
+       gi = g(i)
+       if (gi < 0._xp) then
+          gi = max(x(i) - ub(i), gi)
+       else
+          gi = min(x(i) - lb(i), gi)
+       end if
+       s2(k) = s2(k) + g(i)**2
+       p2(k) = p2(k) + gi**2
+       pinf(k) = max(pinf(k), abs(gi))
+    end do
+    write(*,'(a,i0,a,i0,a,es22.15,a,4es11.4,a,4es11.4,a,4es11.4)') " gradlog iter=", iter, " evals=", evals, &
+         " f=", f, " g2=", sqrt(s2), " pg2=", sqrt(p2), " pginf=", pinf
+  end subroutine grad_log_line
+
+  ! Optimiser trace (mod_array trace_prefix). File layout (stream, native endian): header int64 n_gauss, dim_y,
+  ! dim_x, n; then records of int64 iter, evals, line-search evals of this iterate, free variables, active
+  ! bounds, skipped BFGS updates; float64 f, projected gradient (inf-norm), step length; float64 x(n) in
+  ! update()'s ravel order. The first record is the start point (iter 0, projected gradient -1).
+  subroutine trace_open(u, ok, n, n_gauss, dim_y, dim_x)
+    implicit none
+    integer, intent(out) :: u
+    logical, intent(out) :: ok
+    integer, intent(in) :: n, n_gauss, dim_y, dim_x
+    integer :: ios
+    character(len=600) :: path
+
+    write(path,'(a,a,i0,a,i0,a)') trim(trace_prefix), "_y", dim_y, "x", dim_x, ".trace"
+    open(newunit=u, file=trim(path), access="stream", form="unformatted", status="replace", action="write", iostat=ios)
+    if (ios /= 0) then
+       print*, "trace: cannot open ", trim(path)
+       ok = .false.
+       return
+    end if
+    ok = .true.
+    write(u) int(n_gauss,8), int(dim_y,8), int(dim_x,8), int(n,8)
+  end subroutine trace_open
+
 
   ! Budget study: one trajectory line per accepted iterate, and the parameters at the requested evaluation
   ! counts (mod_array checkpoint_at). File layout (stream, native endian): int64 n_gauss, dim_y, dim_x, evals,

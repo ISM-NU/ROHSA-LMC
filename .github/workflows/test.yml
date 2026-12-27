@@ -4,18 +4,26 @@ on:
     branches: [main]
   pull_request:
 jobs:
+  rohsa-patches:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Vendored ROHSA equals base plus patches
+        run: scripts/check_rohsa_patches.sh
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - uses: julia-actions/setup-julia@v2
         with:
           version: "1.12"
-      - uses: julia-actions/cache@v2
-      - name: Install dependencies
-        run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
-      - name: Run tests
-        run: julia --project=. --threads=2 test/runtests.jl
+      # VGT.jl is private, so CI cannot load RohsaLMC. The switch runs the tests that
+      # do not need it (standard library only, no environment) and skips the others.
+      - name: Run tests that do not need VGT.jl
+        env:
+          ROHSA_LMC_NO_VGT: "1"
+        run: julia --threads=2 test/runtests.jl
