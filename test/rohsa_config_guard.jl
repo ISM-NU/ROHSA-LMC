@@ -131,11 +131,11 @@ using RohsaLMC: read_rohsa_parameters
                     cmd = addenv(Cmd(`$(joinpath(build, "ROHSA")) $params`; dir=out), "OMP_NUM_THREADS" => "2")
                     run(pipeline(cmd; stdout=joinpath(out, "stdout.log"), stderr=joinpath(out, "stderr.log")))
                     q = read_rohsa_parameters(dat, ng, nx, ny)
-                    model = zeros(nx, ny, nv)
+                    fitted = zeros(nx, ny, nv)  # not `model`: a name shared with the block around would be one variable
                     for y in 1:ny, x in 1:nx, g in 1:ng, v in 1:nv
-                        model[x, y, v] += gauss(v - 1, q[3g - 2, x, y], q[3g - 1, x, y], max(q[3g, x, y], 1e-6))
+                        fitted[x, y, v] += gauss(v - 1, q[3g - 2, x, y], q[3g - 1, x, y], max(q[3g, x, y], 1e-6))
                     end
-                    return read(dat), model
+                    return read(dat), fitted
                 end
 
                 unnamed = load(base * gradient)
