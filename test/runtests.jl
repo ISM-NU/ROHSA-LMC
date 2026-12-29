@@ -14,6 +14,7 @@ using Test
 # must be marked true.
 const TEST_FILES = [
     ("rohsa_auto_config.jl", true),
+    ("rohsa_config_guard.jl", true),
     ("rohsa_products.jl", true),
     ("rohsa_memory.jl", false),
     ("rohsa_threads.jl", false),

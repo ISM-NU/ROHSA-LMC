@@ -654,6 +654,17 @@ function read_noise_map(path::AbstractString, region)
     return m
 end
 
+# ROHSA leaves out channels only at the two ends of a pixel's range (lo..hi), so a NaN inside it would be written as 0
+# and fitted as data.
+function check_no_interior_nan(cube::AbstractArray{<:Real,3}, lo::AbstractMatrix{<:Integer}, hi::AbstractMatrix{<:Integer})
+    pixels = count(i -> any(c -> !isfinite(cube[i, c]), lo[i]:hi[i]), CartesianIndices(lo))
+    pixels == 0 ||
+        throw(ArgumentError("missing_data = skip: $pixels pixels have NaN channels between their first and last channel " *
+                            "with data, and ROHSA can only leave out channels at the ends. Set those spectra to NaN " *
+                            "in all channels, or write missing_data = \"zero\" under [input] to fit them as 0 K."))
+    return nothing
+end
+
 # NaN/Inf become 0 (ROHSA needs finite values). Negative voxels become 0 only when
 # clip_negative: upstream ROHSA does not require it, and clipping zero-mean noise
 # leaves a positive pedestal (mean ~0.4 sigma per channel) that ROHSA fits with
@@ -670,7 +681,7 @@ function write_region_products(input::AbstractString, header, region::InputRegio
                                noise_estimate::AbstractString="channel_difference",
                                noise_per_pixel::Bool=false,
                                noise_channels::AbstractString="",
-                               missing_data::AbstractString="zero",
+                               missing_data::AbstractString="skip",
                                noise_floor_quantile::Real=0.0,
                                channel_range_file::AbstractString="")
     noise_estimate in ("channel_difference", "line_free") ||
@@ -714,6 +725,12 @@ function write_region_products(input::AbstractString, header, region::InputRegio
                 hi .= min.(hi, rl)
             end
             nodata = lo .> hi
+            check_no_interior_nan(cube, lo, hi)
+            nz = size(cube, 3)
+            cut = count(i -> !nodata[i] && (lo[i] > 1 || hi[i] < nz), CartesianIndices(lo))
+            held = count(i -> any(c -> cube[i, c] == 0, lo[i]:hi[i]), CartesianIndices(lo))
+            println("missing_data = skip: $(count(nodata)) pixels without data, $cut with channels left out at the ends, " *
+                    "$held with exact zeros inside their range (fitted as 0 K)")
             range_path = write_range_map(joinpath(region_dir, "live_channel_range.dat"), lo, hi)
         end
         if noise_estimate == "line_free"

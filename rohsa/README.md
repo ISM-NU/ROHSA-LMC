@@ -83,10 +83,21 @@ noise). Fitted widths include the kernel in quadrature; the kernel's equivalent
 σ is written to the crop header (`SPKSIGCH`, channels) and the run summary, and
 analyses must deconvolve with it before applying width cuts.
 
-Missing data and noise, for mosaics whose pointings cover different channel
-ranges (all opt-in in `[input]`; the defaults reproduce earlier runs):
+Two settings have no default the wrapper will guess, and the run stops until the
+config names them:
 
-- `missing_data = "skip"`: the wrapper writes each pixel's live channel range
+- `regul_grad_adjoint` under `[rohsa]`: `true` is the exact gradient of the
+  smoothing term (for new runs), `false` the original ROHSA code. The two give
+  different fits.
+- `norm_var` under `[rohsa]`, when `lambda_var_sig` is not 0: the form of the
+  width term. It must be `false`, `(sigma - m)^2`, the only form here.
+  ROHSA-FITS also has `((sigma - m) / m)^2`, where the same `lambda_var_sig`
+  means a different strength.
+
+Missing data and noise, for mosaics whose pointings cover different channel
+ranges (in `[input]`):
+
+- `missing_data = "skip"` (default): the wrapper writes each pixel's live channel range
   (first to last channel that is neither 0 nor NaN in the raw crop) to
   `live_channel_range.dat`, and ROHSA leaves the channels outside it out of its
   data term and gradient (`filename_range`, mod_array.f90). Pixels without any
@@ -94,9 +105,16 @@ ranges (all opt-in in `[input]`; the defaults reproduce earlier runs):
   smoothing term only (do not read them as measurements). The coarse
   multiresolution levels average each channel over the children observed in
   it and take the union of their ranges (mod_functions.f90 `mean_array_live`).
-  The default `"zero"` writes NaN as 0 and fits those zeros as data.
-  `"skip"` needs `regul = true`, `noise = true` and `spectral_kernel = "none"`;
-  other settings would fit the fill as data, so the config is refused.
+  `"skip"` needs `regul = true`, `noise = true`, `spectral_kernel = "none"` and
+  the cube in memory (`write_region_fits = true`); other settings would fit the
+  fill as data, so the config is refused. ROHSA can leave out channels only at
+  the two ends of a spectrum: a NaN channel between them stops the run. An
+  exact 0 between them is fitted, because it can be a real value (a clipped
+  cube).
+- `missing_data = "zero"` writes NaN as 0 and fits it, and the cube's zeros, as
+  data. It was the default before 2026-12-29: write it to reproduce such a run.
+  A ROHSA-LMC checkout older than the key (before d45799c) rejects it; delete
+  the line there.
 - `channel_range_file` (with `"skip"`): reliable ranges made beforehand by
   `rohsa/cli/channel_ranges.jl`. In a mosaic, end-of-band channels that only one
   of two overlapping blocks covers can be averaged with the empty block, so

@@ -47,6 +47,7 @@ const ROHSA_CONFIG_KEYS = Dict(
     "lb_sig" => "lb-sig",
     "ub_sig" => "ub-sig",
     "regul_grad_adjoint" => "regul-grad-adjoint",
+    "norm_var" => "norm-var",
     "init_option" => "init-option",
     "maxiter_init" => "maxiter-init",
     "maxiter" => "maxiter",
@@ -110,11 +111,10 @@ const OPTIONAL_ROHSA_OPTIONS = Dict(
     # it turns zero-mean noise into a positive pedestal that ROHSA fits with
     # broad components. NaNs are always written as 0.
     "clip-negative" => "true",
-    # Exact gradient of ROHSA's smoothing term at map edges (mod_array.f90 regul_grad_adjoint). The
-    # original code is wrong in the two outer rows and columns of every level. On by default since
-    # 2026-11-25 (same fix as antoinemarchal/ROHSA-FITS#4); set "false" to reproduce runs made before.
-    # Emitted only when true, so "false" also works with ROHSA binaries that lack the switch.
-    "regul-grad-adjoint" => "true",
+    # Form of the width term (lambda_var_sig). This ROHSA has only the un-normalised one, (sigma - m)^2, so the
+    # only value is "false". Required when the width term is on: ROHSA-FITS also has the normalised form
+    # ((sigma - m) / m)^2, and the same lambda_var_sig means a different strength in each (check_width_form).
+    "norm-var" => "",
     # Budget study (mod_array.f90): evaluation limit of the full-resolution level only (0 = maxiter), and
     # evaluation counts at which that level's parameters are written to <run>/checkpoints/<run label>_e<k>.ckpt
     # (read with read_rohsa_checkpoint). Emitted only when set, so older binaries still read the namelist.
@@ -159,12 +159,13 @@ const OPTIONAL_ROHSA_OPTIONS = Dict(
     # edges) than in their line channels; the line-free estimate is then too low there and ROHSA would give those
     # pixels' line channels far too much weight. Used only with noise-estimate = "line_free".
     "noise-floor-quantile" => "0",
-    # How missing data reach ROHSA. "zero" (default, unchanged): NaN voxels are written as 0 and fitted like data, so
-    # a pixel beyond the survey edge is fitted as a zero spectrum. "skip": each pixel's live channel range (first to
-    # last channel that is neither 0 nor NaN, from the raw cube) goes to ROHSA in live_channel_range.dat
-    # (`filename_range`); channels outside it carry no data term, and pixels without data get noise 0 (no data term;
-    # their parameters follow the smoothing term). Needs the cube in memory (write-region-fits = true).
-    "missing-data" => "zero",
+    # How missing data reach ROHSA. "skip" (default): each pixel's live channel range (first to last channel that is
+    # neither 0 nor NaN, from the raw cube) goes to ROHSA in live_channel_range.dat (`filename_range`); channels
+    # outside it carry no data term, and pixels without data get noise 0 (no data term; their parameters follow the
+    # smoothing term). ROHSA cannot leave out a channel inside the range, so NaN there stops the run. Needs the cube
+    # in memory (write_region_fits = true). "zero": NaN voxels are written as 0 and fitted like data, as are the
+    # cube's zeros, so a pixel beyond the survey edge is fitted as a zero spectrum.
+    "missing-data" => "skip",
     # With missing_data = "skip": FITS of reliable channel ranges (rohsa/cli/channel_ranges.jl, HDUs FIRST and LAST,
     # crop-sized) that narrows each pixel's live range, e.g. to drop end-of-band channels a mosaic attenuated. Empty =
     # the live range (first to last channel neither 0 nor NaN).
@@ -344,8 +345,12 @@ function RohsaConfig(o::Dict{String, String})
     if o["missing-data"] == "skip"
         # The live range only enters the full-resolution data term with regul and ROHSA's own noise, and the spectral kernel
         # would average the zero fill into the range ends. Other combinations would silently fit the fill as data.
-        getflag("regul") && getflag("rohsa-noise") && o["spectral-kernel"] == "none" ||
-            throw(ArgumentError("missing_data = skip needs regul = true, noise = true and spectral_kernel = none"))
+        # The ranges are made from the cube, which is in memory only when a later stage reads it (preprocess.jl).
+        in_memory = getflag("write-region-fits") || getflag("derive-products") || getflag("write-visuals")
+        getflag("regul") && getflag("rohsa-noise") && o["spectral-kernel"] == "none" && in_memory ||
+            throw(ArgumentError("missing_data = skip (the default) needs regul = true, noise = true, " *
+                                "spectral_kernel = \"none\" and write_region_fits = true. Change those, or write " *
+                                "missing_data = \"zero\" under [input] to fit missing data as 0 K."))
     end
     return RohsaConfig(;
         input=o["input"],
@@ -434,6 +439,11 @@ function load_rohsa_config(path::AbstractString)
             end
         end
     end
+    haskey(opts, "regul-grad-adjoint") ||
+        throw(ArgumentError("ROHSA config $path does not set regul_grad_adjoint, and there is no default: runs made " *
+                            "with each value differ. Write regul_grad_adjoint = true under [rohsa] (exact gradient " *
+                            "of the smoothing term, for new runs) or regul_grad_adjoint = false (the original " *
+                            "ROHSA gradient, to reproduce a run made with it)."))
     missing = sort([key for key in REQUIRED_ROHSA_OPTIONS if !haskey(opts, key)])
     isempty(missing) ||
         throw(ArgumentError("ROHSA config $path is missing required options: $(join(missing, ", "))"))
@@ -442,7 +452,25 @@ function load_rohsa_config(path::AbstractString)
     end
     opts["fits-extension"] = VGT.normalize_fits_extension(opts["fits-extension"])
     opts["config-path"] = abspath(path)
-    return RohsaConfig(opts)
+    cfg = RohsaConfig(opts)
+    check_width_form(cfg, opts["norm-var"], path)
+    return cfg
+end
+
+# The width term is on when any run of this config has lambda_var_sig != 0 (the [rohsa] value, or an auto-config axis).
+function check_width_form(cfg::RohsaConfig, norm_var::AbstractString, path::AbstractString)
+    if isempty(norm_var)
+        widths = cfg.auto.enabled ? cfg.auto.lambda_var_sig : [cfg.lambda_var_sig]
+        all(iszero, widths) ||
+            throw(ArgumentError("ROHSA config $path turns the width term on (lambda_var_sig) and does not name its " *
+                                "form. Write norm_var = false under [rohsa]: (sigma - m)^2, the only form this " *
+                                "ROHSA has."))
+    elseif parse_bool(norm_var)
+        throw(ArgumentError("ROHSA config $path sets norm_var = true, but this ROHSA has only the un-normalised " *
+                            "width term (sigma - m)^2; the normalised form is in ROHSA-FITS. Write norm_var = false " *
+                            "under [rohsa] and choose lambda_var_sig for that form."))
+    end
+    return nothing
 end
 
 # The science parameters that vary between the runs of one config: the Gaussian

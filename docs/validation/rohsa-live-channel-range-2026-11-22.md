@@ -1,4 +1,5 @@
-Status: validation evidence (synthetic data). Opt-in; the default output is unchanged.
+Status: validation evidence (synthetic data). `"skip"` is the default since 2026-12-29 (last section); it was opt-in
+before.
 
 # Live channel range per pixel, pixels without data, floored per-pixel noise (2026-11-22)
 
@@ -81,3 +82,15 @@ line-free noise restricted to the range is unbiased (biased low without it).
 
 Not checked here: real-data runs (the experiment repo records them); spatially varying noise between channel blocks
 inside one pixel's range (needs a per-channel noise, not a range).
+
+## Default since 2026-12-29
+
+A config that did not name `missing_data` fitted blank channels and pixels beyond the edge as measured zeros, so the
+default is now `"skip"`. `"zero"` written in a config runs as before. Two more refusals came with it: NaN between a
+pixel's first and last channel with data (ROHSA cannot leave it out), and settings under which `"skip"` cannot work.
+Exact zeros between those channels are still fitted: a clipped or noise-free cube holds real ones.
+
+Check (`test/rohsa_config_guard.jl`): on a 32 x 32 x 80 synthetic cube, a block of pixels and a block of band-end
+channels set to 0 or to NaN give the same output byte for byte, with a config that does not name `missing_data`; the
+model in the blank pixels is not pinned to 0, as it is with `"zero"`.
+
