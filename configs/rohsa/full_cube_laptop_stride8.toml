@@ -19,6 +19,9 @@ write_visuals = false
 derive_products = false
 write_region_fits = false
 fits_extension = ".fits"
+# "zero" fits NaN and the cube's zeros as 0 K. The wrapper's default "skip" leaves them out and needs
+# noise = true and write_region_fits = true; use it for a cube with blank pixels or channels.
+missing_data = "zero"
 preflight_only = false
 force_full_cube = false
 memory_gb = "auto"
@@ -50,6 +53,8 @@ ustd = 20
 iprint = -1
 iprint_init = -1
 save_grid = false
+# Exact gradient of the smoothing term; false is the original ROHSA code.
+regul_grad_adjoint = true
 
 [auto_config]
 enabled = false

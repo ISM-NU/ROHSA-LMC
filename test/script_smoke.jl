@@ -32,6 +32,7 @@ using Random
         crop_y0 = 1
         reuse = true
         write_visuals = false
+        missing_data = "zero"
 
         [rohsa]
         n_gauss = [4, 6]
@@ -59,6 +60,7 @@ using Random
         iprint = -1
         iprint_init = -1
         save_grid = false
+        regul_grad_adjoint = true
         """
         load(text) = begin
             config_path = joinpath(dir, "rohsa.toml")
@@ -67,11 +69,11 @@ using Random
         end
         @test_throws ArgumentError load(config_text * "checkpoint_at = [0]\n")
         @test_throws ArgumentError load(config_text * "upsample = \"cubic\"\n")
-        skip_text = replace(config_text, "noise = false" => "noise = true") * "missing_data = \"skip\"\n"
+        skip_text = replace(config_text, "noise = false" => "noise = true", "\"zero\"" => "\"skip\"")
         @test_throws ArgumentError load(replace(skip_text, "regul = true" => "regul = false"))
-        @test_throws ArgumentError load(config_text * "missing_data = \"skip\"\n")
+        @test_throws ArgumentError load(replace(config_text, "\"zero\"" => "\"skip\""))
         @test_throws ArgumentError load(skip_text * "spectral_kernel = \"hanning\"\n")
-        load(config_text), load(config_text * "regul_grad_adjoint = false\n"),
+        load(config_text), load(replace(config_text, "regul_grad_adjoint = true" => "regul_grad_adjoint = false")),
         load(config_text * "maxiter_last = 5000\ncheckpoint_at = [800, 100]\n"),
         load(skip_text * "noise_estimate = \"line_free\"\nnoise_per_pixel = true\nnoise_channels = \"1-10,95-106\"\n" *
              "noise_floor_quantile = 0.01\nchannel_range_file = \"ranges.fits\"\n"),
@@ -145,7 +147,7 @@ using Random
             y_stride=2,
         )
         products = wrapper.write_region_products(input_path, header, region, joinpath(dir, "out");
-                                                 retain_cube=false, write_region_fits=false)
+                                                 retain_cube=false, write_region_fits=false, missing_data="zero")
         @test products.cube === nothing
         @test !isfile(products.fits_path)
         @test isfile(products.rohsa_input_path)
@@ -153,7 +155,7 @@ using Random
         @test first(readlines(products.rohsa_input_path)) == "3\t2\t2"
         @test_throws ArgumentError wrapper.write_region_products(input_path, header, region, joinpath(dir, "out_k");
                                                                  retain_cube=false, write_region_fits=false,
-                                                                 spectral_kernel="hanning")
+                                                                 missing_data="zero", spectral_kernel="hanning")
     end
 
     # spectral_kernel: the in-memory writer smooths, records the kernel in the crop
@@ -174,9 +176,9 @@ using Random
             close(f)
         end
         region = wrapper.InputRegion(label="full", x0=1, y0=1, nx=16, ny=16)
-        plain = wrapper.write_region_products(input_path, header, region, joinpath(dir, "plain"))
+        plain = wrapper.write_region_products(input_path, header, region, joinpath(dir, "plain"); missing_data="zero")
         hann = wrapper.write_region_products(input_path, header, region, joinpath(dir, "hann");
-                                             spectral_kernel="hanning")
+                                             missing_data="zero", spectral_kernel="hanning")
         @test hann.sigma ≈ plain.sigma * sqrt(0.375)
         @test hann.kernel_sigma_chan ≈ sqrt(0.5)
         @test read_header(FITS(hann.fits_path)[1])["SPKERNEL"] == "hanning"
@@ -187,7 +189,8 @@ using Random
         FITS(mask_path, "w") do f
             write(f, mask)
         end
-        held = wrapper.write_region_products(input_path, header, region, joinpath(dir, "held"); holdout_mask=mask_path)
+        held = wrapper.write_region_products(input_path, header, region, joinpath(dir, "held"); missing_data="zero",
+                                             holdout_mask=mask_path)
         @test held.sigma ≈ plain.sigma
         vals = Dict((parse(Int, a), parse(Int, b)) => parse(Float64, c)
                     for (a, b, c) in split.(readlines(held.rms_path)[2:end], '\t'))
@@ -195,7 +198,7 @@ using Random
         @test vals[(4, 2)] == 0.0          # (y, x) 0-based = mask[3, 5]
         @test vals[(0, 0)] ≈ plain.sigma
 
-        # Default output unchanged by the new options: the scalar from the channel-difference estimate, written by the
+        # "zero" output is unchanged by the other options: the scalar from the channel-difference estimate, written by the
         # scalar writer byte for byte.
         @test plain.sigma == wrapper.robust_channel_difference_noise(noise)
         ref_rms = joinpath(dir, "ref_rms.dat")
@@ -204,12 +207,14 @@ using Random
 
         # noise_estimate = line_free: scalar by default, the per-pixel map with noise_per_pixel; held-out pixels
         # still get 0; bad option values are rejected.
-        lf = wrapper.write_region_products(input_path, header, region, joinpath(dir, "lf"); noise_estimate="line_free")
+        lf = wrapper.write_region_products(input_path, header, region, joinpath(dir, "lf"); missing_data="zero",
+                                           noise_estimate="line_free")
         @test isapprox(lf.sigma, 0.3; rtol=0.1)
         lfvals = unique(parse(Float64, split(l, '\t')[3]) for l in readlines(lf.rms_path)[2:end])
         @test length(lfvals) == 1
         lfp = wrapper.write_region_products(input_path, header, region, joinpath(dir, "lfp");
-                                            noise_estimate="line_free", noise_per_pixel=true, holdout_mask=mask_path)
+                                            missing_data="zero", noise_estimate="line_free", noise_per_pixel=true,
+                                            holdout_mask=mask_path)
         pvals = [parse(Float64, split(l, '\t')[3]) for l in readlines(lfp.rms_path)[2:end]]
         @test count(==(0.0), pvals) == 8
         @test length(unique(filter(>(0), pvals))) > 1
@@ -218,7 +223,7 @@ using Random
                                                                  noise_estimate="lstd")
         @test_throws ArgumentError wrapper.write_region_products(input_path, header, region, joinpath(dir, "bad2");
                                                                  noise_per_pixel=true)
-        @test plain.range_path == "" && lfp.range_path == ""   # no range file unless missing_data = skip
+        @test plain.range_path == "" && lfp.range_path == ""   # no range file with missing_data = zero
 
         # missing_data = skip: live channel ranges from the raw cube go to live_channel_range.dat, pixels without data
         # get noise 0 in rms_map.dat (scalar or per-pixel noise alike); the line-free map can be floored.
@@ -262,7 +267,7 @@ using Random
         @test rr[(5, 5)] == (30, 59)             # narrowed: channels 31-60, 0-based 30-59
         @test rr[(5, 8)] == (20, 59)             # the file is wider than the cube's own live range there: the cube wins
         @test_throws ArgumentError wrapper.write_region_products(holes_path, header, region, joinpath(dir, "skipr2");
-                                                                 channel_range_file=rng_path)
+                                                                 missing_data="zero", channel_range_file=rng_path)
         small = joinpath(dir, "ranges_small.fits")
         FITS(small, "w") do f
             write(f, Int16.(rf[1:8, 1:8]); name="FIRST"); write(f, Int16.(rl[1:8, 1:8]); name="LAST")
@@ -307,7 +312,7 @@ using Random
         @test occursin("lambda_mu = 100.0d0", text)
         @test occursin("sig_init = 4.0d0", text)
         @test occursin("noise = .false.", text)
-        # On by default. "false" writes nothing, so ROHSA binaries without the switch still read the file.
+        # "false" writes nothing, so ROHSA binaries without the switch still read the file.
         @test occursin("regul_grad_adjoint = .true.", text)
         wrapper.write_rohsa_parameters(params_path, dat_path, rms_path, out_path, timeout_path, no_adjoint_cfg, cand)
         @test !occursin("regul_grad_adjoint", read(params_path, String))

@@ -19,6 +19,7 @@ crop_x0 = 1
 crop_y0 = 1
 reuse = true
 write_visuals = false
+missing_data = "zero"
 
 [rohsa]
 n_gauss = [2]
@@ -46,6 +47,7 @@ ustd = 20
 iprint = -1
 iprint_init = -1
 save_grid = false
+regul_grad_adjoint = true
 """
 
 function load_test_config(extra=""; enabled="true", max_candidates=24)
@@ -107,6 +109,7 @@ end
             force_full_cube = false
             memory_gb = "auto"
             safe_memory_fraction = 0.70
+            missing_data = "zero"
 
             [rohsa]
             n_gauss = [2]
@@ -134,6 +137,7 @@ end
             iprint = -1
             iprint_init = -1
             save_grid = false
+            regul_grad_adjoint = true
             """)
         end
         @test load_rohsa_config(cfg).fits_extension == ".fits.fz"

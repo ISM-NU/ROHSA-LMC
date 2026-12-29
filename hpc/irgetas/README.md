@@ -155,11 +155,11 @@ also change between builds.
 When the build moves (a new checkout of `$ROHSA_REPO`, or a rebuild after its
 sources changed), refresh, in this order:
 
-1. The default of `regul_grad_adjoint`. The 2579fa5 build leaves it off; on
-   `main` (0c061f1 onward) it is on, which changes the fits. None of the 66
-   `*inject*` configs or the 10 `lmc2048_n16_smooth10_noclip_*` configs set it.
-   Set `regul_grad_adjoint = false` in them to keep the old behaviour, or refit
-   the baselines (`_ctl`, `_wts`, `_skip`) with the new default.
+1. `regul_grad_adjoint` and `missing_data` in the configs. The wrapper does
+   not guess the first and `missing_data` defaults to `"skip"`
+   (rohsa/README.md); the 2579fa5 build had the gradient off and fitted blanks
+   as zeros, so a config that must match it needs `regul_grad_adjoint = false`
+   and `missing_data = "zero"`.
 2. One baseline. Refit one and diff its `rohsa_n<N>.dat` against the recorded
    one. Continue only if the difference is expected.
 3. The md5 lines in both scripts: binary (`submit_dirinj.sh:81`,
