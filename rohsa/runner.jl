@@ -87,7 +87,7 @@ function run_rohsa_decomposition_stage!(region_dir, region, region_products, cfg
         "timeout" => timeout_path,
         "config" => rohsa_trace_config(cfg, cand),
     )
-    # Only with missing_data = "skip", so the trace of a default run is unchanged.
+    # Only with missing_data = "skip" (the default); a "zero" run has no range file.
     isempty(region_products.range_path) || (trace["live_channel_range"] = region_products.range_path)
     isempty(init_path) || (trace["init_params_file"] = init_path)
     open(io -> TOML.print(io, trace; sorted=true), trace_path, "w")

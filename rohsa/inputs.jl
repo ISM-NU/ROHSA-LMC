@@ -726,6 +726,11 @@ function write_region_products(input::AbstractString, header, region::InputRegio
             end
             nodata = lo .> hi
             check_no_interior_nan(cube, lo, hi)
+            nz = size(cube, 3)
+            cut = count(i -> !nodata[i] && (lo[i] > 1 || hi[i] < nz), CartesianIndices(lo))
+            held = count(i -> any(c -> cube[i, c] == 0, lo[i]:hi[i]), CartesianIndices(lo))
+            println("missing_data = skip: $(count(nodata)) pixels without data, $cut with channels left out at the ends, " *
+                    "$held with exact zeros inside their range (fitted as 0 K)")
             range_path = write_range_map(joinpath(region_dir, "live_channel_range.dat"), lo, hi)
         end
         if noise_estimate == "line_free"
